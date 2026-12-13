@@ -17,6 +17,7 @@ import { fileURLToPath } from 'url';
 import { analyserPartie } from '../app/js/analyse.js';
 import { definirOuvertures } from '../app/js/ouvertures.js';
 import { MoteurNatif } from './moteur-natif.mjs';
+import { execSync } from 'child_process';
 
 const ICI = path.dirname(fileURLToPath(import.meta.url));
 const RACINE = path.join(ICI, '..');
@@ -66,6 +67,16 @@ async function dernieresParties(pseudo, n) {
   return parties.sort((a, b) => b.fin - a.fin).slice(0, n);
 }
 
+// Sur GitHub : on enregistre dans le dépôt APRÈS CHAQUE PARTIE, pour ne rien perdre
+// si le passage est coupé (variable SAUVER_GIT=1, voir le workflow).
+function sauverDansGit(message) {
+  if (process.env.SAUVER_GIT !== '1') return;
+  try {
+    execSync('git add analyses', { cwd: RACINE });
+    execSync('git diff --cached --quiet || (git commit -q -m "' + message.replace(/"/g, '') + '" && git pull -q --rebase && git push -q)', { cwd: RACINE, stdio: 'inherit', shell: '/bin/bash' });
+  } catch (e) { console.warn('Enregistrement git impossible :', e.message); }
+}
+
 // Nom de fichier sûr à partir de l'identifiant de la partie.
 const nomFichier = id => String(id).replace(/[^a-zA-Z0-9-]/g, '_') + '.json';
 
@@ -112,6 +123,7 @@ async function main() {
                  w: res.resume.w.precision, b: res.resume.b.precision });
     ecrireIndex(); // à chaque partie : rien n'est perdu si le passage est coupé
     console.log(`✓ ${p.blanc.nom} – ${p.noir.nom} (${res.coups.length} demi-coups) en ${Math.round((Date.now() - t0) / 1000)} s`);
+    sauverDansGit(`Analyse : ${p.blanc.nom} – ${p.noir.nom}`);
   }
 
   // Ménage : on efface les analyses des parties sorties des 50 dernières.
@@ -120,6 +132,7 @@ async function main() {
     if (f !== 'index.json' && !gardes.has(f)) { fs.unlinkSync(path.join(DOSSIER, f)); console.log('Effacé :', f); }
   }
   ecrireIndex();
+  sauverDansGit('Ménage des analyses');
   moteur.arreter();
   console.log(`Terminé en ${tempsEcoule().toFixed(1)} min. ${index.length} analyses disponibles.`);
 }

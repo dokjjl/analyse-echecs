@@ -12,7 +12,7 @@ on:
     inputs:
       minutes:
         description: "Durée maximale d'analyse (minutes)"
-        default: '45'
+        default: '90'
 
 permissions:
   contents: write           # pour enregistrer les analyses dans le dépôt
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   analyse:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 130   # une partie prend ~15 min à la profondeur 22
     steps:
       - name: Récupérer le dépôt
         uses: actions/checkout@v4
@@ -50,16 +50,27 @@ jobs:
           mkdir -p ../../stockfish-bin
           cp stockfish ../../stockfish-bin/
 
+      - name: Garder Stockfish compilé pour les prochaines fois
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: stockfish-bin
+          key: stockfish-sf_19-x86-64-avx2
+
       - name: Vérifier que Stockfish répond
         run: |
           ls -la stockfish-bin
           printf 'uci\nisready\nposition startpos\ngo depth 12\n' | timeout 30 ./stockfish-bin/stockfish | grep -E "^id name|readyok|bestmove" || (echo "Stockfish ne répond pas" && exit 1)
 
       - name: Analyser les nouvelles parties
+        run: |
+          git config user.name "robot-analyse"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node robot/analyser.mjs
         env:
           STOCKFISH: ./stockfish-bin/stockfish
-          MINUTES_MAX: ${{ github.event.inputs.minutes || '45' }}
-        run: node robot/analyser.mjs
+          MINUTES_MAX: ${{ github.event.inputs.minutes || '90' }}
+          SAUVER_GIT: '1'   # enregistre après chaque partie
 
       - name: Enregistrer les analyses
         run: |
