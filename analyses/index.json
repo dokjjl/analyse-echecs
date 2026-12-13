@@ -1,1 +1,15 @@
-{"pseudo":"qokjjl","maj":0,"profondeur":22,"parties":[]}
+{
+ "pseudo": "qokjjl",
+ "maj": 1797132650842,
+ "profondeur": 22,
+ "parties": [
+  {
+   "id": "96dc232e-f67d-11f1-9337-ac181801000f",
+   "fichier": "96dc232e-f67d-11f1-9337-ac181801000f.json",
+   "fin": 1797116414,
+   "profondeur": 22,
+   "w": 61.91316435525417,
+   "b": 66.14656960600104
+  }
+ ]
+}
