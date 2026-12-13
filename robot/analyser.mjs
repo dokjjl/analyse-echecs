@@ -23,6 +23,7 @@ const RACINE = path.join(ICI, '..');
 const DOSSIER = path.join(RACINE, 'analyses');
 const config = JSON.parse(fs.readFileSync(path.join(ICI, 'config.json'), 'utf8'));
 if (process.env.PROFONDEUR) config.profondeur = +process.env.PROFONDEUR; // pour les tests
+if (process.env.MINUTES_MAX) config.minutes_max_par_passage = +process.env.MINUTES_MAX;
 const debut = Date.now();
 const tempsEcoule = () => (Date.now() - debut) / 60000; // en minutes
 
@@ -97,7 +98,12 @@ async function main() {
     if (tempsEcoule() > config.minutes_max_par_passage) { console.log('Temps écoulé : la suite au prochain passage.'); continue; }
 
     const t0 = Date.now();
-    const res = await analyserPartie(p, { moteur, profondeur: config.profondeur, cloud: true, tables: true });
+    console.log(`→ ${p.blanc.nom} – ${p.noir.nom} (${p.url})`);
+    // Journal : où en est l'analyse, toutes les 10 positions.
+    const progres = (fait, total) => {
+      if (fait % 10 === 0 || fait === total) console.log(`   position ${fait}/${total} après ${Math.round((Date.now() - t0) / 1000)} s`);
+    };
+    const res = await analyserPartie(p, { moteur, profondeur: config.profondeur, cloud: true, tables: true, progres });
     delete res.brut;            // inutile ici : on économise la moitié de la place
     res.robot = true;
     res.moteur = moteur.nom;

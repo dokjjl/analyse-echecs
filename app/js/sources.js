@@ -20,7 +20,8 @@ export function reinitialiserCloud() { manquesDeSuite = 0; }
 export async function analyseCloud(fen) {
   if (!cloudActif || manquesDeSuite >= 3) return null;
   try {
-    const rep = await fetch('https://lichess.org/api/cloud-eval?multiPv=2&fen=' + encodeURIComponent(fen));
+    // 8 s maximum : si Lichess ne répond pas, on passe à Stockfish.
+    const rep = await fetch('https://lichess.org/api/cloud-eval?multiPv=2&fen=' + encodeURIComponent(fen), { signal: AbortSignal.timeout(8000) });
     if (rep.status === 429) { cloudActif = false; return null; }
     if (!rep.ok) { manquesDeSuite++; return null; }
     const d = await rep.json();
@@ -59,7 +60,7 @@ function scoreTable(categorie, dtm) {
 export async function tableFinales(fen) {
   if (nombrePieces(fen) > 7) return null;
   try {
-    const rep = await fetch('https://tablebase.lichess.ovh/standard?fen=' + encodeURIComponent(fen));
+    const rep = await fetch('https://tablebase.lichess.ovh/standard?fen=' + encodeURIComponent(fen), { signal: AbortSignal.timeout(8000) });
     if (!rep.ok) return null;
     const d = await rep.json();
     if (!d.moves || !d.moves.length) return null;

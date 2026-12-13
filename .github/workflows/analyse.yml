@@ -9,6 +9,10 @@ on:
   schedule:
     - cron: '23 * * * *'   # toutes les heures, à la 23e minute
   workflow_dispatch:        # bouton « Run workflow » pour le lancer à la main
+    inputs:
+      minutes:
+        description: "Durée maximale d'analyse (minutes)"
+        default: '45'
 
 permissions:
   contents: write           # pour enregistrer les analyses dans le dépôt
@@ -54,6 +58,7 @@ jobs:
       - name: Analyser les nouvelles parties
         env:
           STOCKFISH: ./stockfish-bin/stockfish
+          MINUTES_MAX: ${{ github.event.inputs.minutes || '45' }}
         run: node robot/analyser.mjs
 
       - name: Enregistrer les analyses

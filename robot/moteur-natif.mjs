@@ -104,6 +104,15 @@ export class MoteurNatif {
     let go = 'go depth ' + (o.profondeur || 22);
     if (o.coups && o.coups.length) go += ' searchmoves ' + o.coups.join(' ');
     this.envoyer(go);
+    // Sécurité : une recherche ne doit jamais durer plus de 90 s. Sinon on l'arrête
+    // (Stockfish rend alors son meilleur coup trouvé jusque-là) et on le note.
+    const debut = Date.now();
+    setTimeout(() => {
+      if (this.enCours === r) {
+        console.warn(`⚠ Recherche trop longue (${Math.round((Date.now() - debut) / 1000)} s), arrêtée : ${r.fen} | ${go}`);
+        this.envoyer('stop');
+      }
+    }, 90000);
   }
 
   nouvellePartie() { if (this.proc) this.envoyer('ucinewgame'); }
