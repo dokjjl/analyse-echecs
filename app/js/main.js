@@ -20,7 +20,7 @@ import { CLASSES, MAUVAIS, analyserPartie, evaluerPosition, classerCoup, chances
 import { decrireCoup, decrireSuite, coupNumerote, pourquoiMauvais, sanFr, versCoup } from './commentaires.js';
 import { iconeClasse, badgeCase, iconeCadence } from './icones.js';
 import { dessinerGraphe } from './graphe.js';
-import { jouerSon, sonDuCoup, activerSons } from './sons.js';
+import { jouerSon, sonDuCoup, activerSons, sonsMemeEnSilencieux } from './sons.js';
 
 const $ = id => document.getElementById(id);
 const moteur = new Moteur();
@@ -28,10 +28,11 @@ const moteur = new Moteur();
 // =====================================================================
 // 1. OUTILS ET RÉGLAGES
 // =====================================================================
-const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, pieces: 'maestro' };
+const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, silencieux: false, pieces: 'maestro' };
 try { Object.assign(reglages, JSON.parse(localStorage.getItem('reglages') || '{}')); } catch (e) {}
 function sauverReglages() { try { localStorage.setItem('reglages', JSON.stringify(reglages)); } catch (e) {} }
 activerSons(reglages.sons);
+sonsMemeEnSilencieux(reglages.silencieux);
 $('css-pieces').href = `pieces/${reglages.pieces}.css`;
 
 const nf1 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -187,6 +188,7 @@ async function ouvrirPartie(p) {
   progres = null;
   $('accueil').hidden = true;
   $('partie').hidden = false;
+  document.documentElement.classList.add('fixe'); // la page ne défile plus
   window.scrollTo(0, 0);
   $('titre-partie').textContent = `${p.blanc.nom} – ${p.noir.nom}`;
   if (!cg) creerEchiquier();
@@ -203,6 +205,7 @@ $('retour').addEventListener('click', () => {
   arreterAnalyse();
   $('partie').hidden = true;
   $('accueil').hidden = false;
+  document.documentElement.classList.remove('fixe');
   afficherListe();
 });
 $('tourner').addEventListener('click', () => { orientation = orientation === 'white' ? 'black' : 'white'; rafraichir(); });
@@ -255,19 +258,41 @@ function creerEchiquier() {
   });
 }
 
-// Taille de l'échiquier : la plus grande possible SANS avoir à faire défiler.
+// Taille de l'échiquier et du coach : tout doit tenir dans l'écran, sans défiler.
+// On mesure ce qui a une hauteur fixe (barres, joueurs, graphe…), puis on partage
+// le reste entre l'échiquier (prioritaire) et le coach.
+const hauteur = el => {
+  if (!el) return 0;
+  const st = getComputedStyle(el);
+  return el.getBoundingClientRect().height + parseFloat(st.marginTop) + parseFloat(st.marginBottom);
+};
+const COACH_MIN = 104, COACH_MAX = 176;
 function ajusterTaille() {
+  if ($('partie').hidden) return;
   const col = document.querySelector('.colonne-jeu');
-  const largeur = (col ? col.clientWidth : window.innerWidth) - 16 - 12; // barre d'éval + marges
-  const autres = 52 /* barre haut */ + 130 /* coach */ + 60 /* joueurs */ + 54 /* graphe */ + 46 /* coups */ + 64 /* barre bas */;
-  const hauteur = window.innerHeight - autres;
-  const taille = Math.max(240, Math.floor(Math.min(largeur, hauteur, 720) / 8) * 8);
-  document.documentElement.style.setProperty('--taille', taille + 'px');
-  // La place qui reste en hauteur va au coach (plus de texte visible), sans jamais faire défiler.
-  const coach = Math.max(136, Math.min(240, window.innerHeight - (autres - 130) - taille - 12));
-  document.documentElement.style.setProperty('--coach', coach + 'px');
-  document.documentElement.style.setProperty('--lignes', String(Math.max(2, Math.floor((coach - 100) / 19))));
+  const largeur = col.clientWidth - 16 - 12; // barre d'éval + marges
+  const fixes = hauteur(document.querySelector('.barre-partie')) + hauteur($('joueur-haut')) + hauteur($('joueur-bas')) +
+    hauteur($('graphe')) + hauteur($('bande-coups')) + hauteur(document.querySelector('.barre-bas')) + 8 /* marges du coach */ + 4;
+  const dispo = window.innerHeight - fixes;
+  // L'échiquier prend toute la largeur si possible, en laissant au moins COACH_MIN au coach.
+  let taille = Math.min(largeur, dispo - COACH_MIN, 720);
+  taille = Math.max(200, Math.floor(taille / 8) * 8);
+  const coach = Math.max(COACH_MIN - 20, Math.min(COACH_MAX, dispo - taille));
+  appliquerTailles(taille, coach);
+  // Vérification : si ça dépasse encore (marges imprévues), on réduit l'échiquier d'autant.
+  const p = $('partie');
+  const depasse = p.scrollHeight - p.clientHeight;
+  if (depasse > 0 && window.innerWidth < 1000) appliquerTailles(Math.max(200, taille - Math.ceil(depasse / 8) * 8), coach);
   if (cg) cg.redrawAll();
+}
+function appliquerTailles(taille, coach) {
+  document.documentElement.style.setProperty('--taille', taille + 'px');
+  document.documentElement.style.setProperty('--coach', coach + 'px');
+  // Nombre de lignes d'explication qui tiennent dans le coach (0 = petit écran : on la cache,
+  // elle reste dans « Détails »).
+  const lignes = Math.max(0, Math.floor((coach - 108) / 18));
+  document.documentElement.style.setProperty('--lignes', String(Math.max(1, lignes)));
+  document.documentElement.classList.toggle('coach-compact', lignes === 0);
 }
 window.addEventListener('resize', () => { ajusterTaille(); rafraichir(); });
 
@@ -425,6 +450,8 @@ const coupAffiche = () => (variante && variante.coups.length ? variante.coups.at
 
 function rafraichir() {
   if (!partie || !cg) return;
+  // Recalcule les tailles juste après l'affichage (le contenu peut changer de hauteur).
+  if (!rafraichir.ajustement) rafraichir.ajustement = requestAnimationFrame(() => { rafraichir.ajustement = 0; ajusterTaille(); });
   const fen = fenActuelle();
   const jeu = new Chess(fen);
   const c = coupAffiche();
@@ -703,6 +730,7 @@ function ouvrirReglages() {
   ouvrirFeuille('Réglages', `
     <div class="reglage"><span>Profondeur de Stockfish</span><select id="r-prof">${options}</select></div>
     <div class="reglage"><span>Sons des pièces</span><input type="checkbox" id="r-sons" ${reglages.sons ? 'checked' : ''}></div>
+    <div class="reglage"><span>Sons même en mode silencieux<br><small class="note">peut couper la musique d'une autre appli</small></span><input type="checkbox" id="r-silencieux" ${reglages.silencieux ? 'checked' : ''}></div>
     <div class="reglage"><span>Analyse cloud Lichess</span><input type="checkbox" id="r-cloud" ${reglages.cloud ? 'checked' : ''}></div>
     <div class="reglage"><span>Tables de finales (≤ 7 pièces)</span><input type="checkbox" id="r-tables" ${reglages.tables ? 'checked' : ''}></div>
     <div class="reglage"><span>Pièces</span><span class="choix-pieces">${JEUX_PIECES.map(j => `<button data-jeu="${j}" class="${j === reglages.pieces ? 'actif' : ''}" aria-label="Pièces ${j}"></button>`).join('')}</span></div>
@@ -722,7 +750,8 @@ function ouvrirReglages() {
     });
   }
   $('r-prof').addEventListener('change', () => { reglages.profondeur = +$('r-prof').value; sauverReglages(); });
-  $('r-sons').addEventListener('change', () => { reglages.sons = $('r-sons').checked; activerSons(reglages.sons); sauverReglages(); });
+  $('r-sons').addEventListener('change', () => { reglages.sons = $('r-sons').checked; activerSons(reglages.sons); sauverReglages(); jouerSon('coup'); });
+  $('r-silencieux').addEventListener('change', () => { reglages.silencieux = $('r-silencieux').checked; sonsMemeEnSilencieux(reglages.silencieux); sauverReglages(); jouerSon('coup'); });
   $('r-cloud').addEventListener('change', () => { reglages.cloud = $('r-cloud').checked; sauverReglages(); });
   $('r-tables').addEventListener('change', () => { reglages.tables = $('r-tables').checked; sauverReglages(); });
   $('r-effacer').addEventListener('click', async () => {

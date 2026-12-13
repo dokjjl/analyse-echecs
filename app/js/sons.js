@@ -19,8 +19,26 @@ function contexte() {
   if (ctx.state === 'suspended') ctx.resume();
   return ctx;
 }
-// Débloque l'audio dès le premier toucher (exigence d'iOS).
-window.addEventListener('pointerdown', () => contexte(), { once: true });
+// iPhone : le son n'est autorisé qu'après un vrai geste (doigt RELÂCHÉ ou clic).
+// À chaque geste, on (re)démarre l'audio et on joue un son vide pour le « réveiller ».
+function debloquer() {
+  const c = contexte();
+  if (!c) return;
+  try {
+    const vide = c.createBufferSource();
+    vide.buffer = c.createBuffer(1, 1, 22050);
+    vide.connect(c.destination);
+    vide.start(0);
+  } catch (e) {}
+}
+for (const ev of ['touchend', 'click', 'keydown']) window.addEventListener(ev, debloquer, { passive: true });
+
+// iPhone en mode silencieux : par défaut, Safari coupe le son des pages web.
+// Si on veut quand même entendre les pièces, on passe en mode « lecture »
+// (attention : ça peut mettre en pause la musique d'une autre appli).
+export function sonsMemeEnSilencieux(oui) {
+  try { if (navigator.audioSession) navigator.audioSession.type = oui ? 'playback' : 'auto'; } catch (e) {}
+}
 
 // Un « toc » : bruit blanc très bref passé dans un filtre.
 function toc(frequence, duree, volume) {
