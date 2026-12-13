@@ -46,6 +46,11 @@ jobs:
           mkdir -p ../../stockfish-bin
           cp stockfish ../../stockfish-bin/
 
+      - name: Vérifier que Stockfish répond
+        run: |
+          ls -la stockfish-bin
+          printf 'uci\nisready\nposition startpos\ngo depth 12\n' | timeout 30 ./stockfish-bin/stockfish | grep -E "^id name|readyok|bestmove" || (echo "Stockfish ne répond pas" && exit 1)
+
       - name: Analyser les nouvelles parties
         env:
           STOCKFISH: ./stockfish-bin/stockfish

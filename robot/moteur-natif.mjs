@@ -26,24 +26,49 @@ export class MoteurNatif {
     if (this.pret) return this.pret;
     this.pret = (async () => {
       this.proc = spawn(this.commande, this.args, { stdio: ['pipe', 'pipe', 'inherit'] });
-      readline.createInterface({ input: this.proc.stdout }).on('line', l => this.recevoir(l));
+      // Si Stockfish s'arrête ou ne se lance pas, on le dit tout de suite (au lieu d'attendre en vain).
+      const panne = raison => {
+        this.mort = raison;
+        console.error('Stockfish : ' + raison);
+        for (const e of this.ecouteurs) e.ko(new Error(raison));
+        if (this.enCours) this.enCours.ko(new Error(raison));
+        for (const r of this.file) r.ko(new Error(raison));
+        this.ecouteurs = []; this.file = []; this.enCours = null;
+      };
+      this.proc.on('error', e => panne('impossible de lancer ' + this.commande + ' (' + e.message + ')'));
+      this.proc.on('exit', code => panne('arrêté (code ' + code + ')'));
+      let premieres = 0;
+      readline.createInterface({ input: this.proc.stdout }).on('line', l => {
+        if (premieres++ < 3) console.log('[stockfish] ' + l); // les premières lignes, pour le journal
+        this.recevoir(l);
+      });
       this.envoyer('uci');
-      const id = await this.attendreMot('id name');
-      this.nom = id.replace('id name ', '');
-      await this.attendreMot('uciok');
+      const uciok = await this.attendreMot('uciok', 60000);
+      this.nom = this.nomLu || 'Stockfish';
       this.envoyer('setoption name Threads value ' + this.threads);
       this.envoyer('setoption name Hash value 1024'); // 1 Go de mémoire de calcul
       this.envoyer('isready');
-      await this.attendreMot('readyok');
+      await this.attendreMot('readyok', 60000);
     })();
     return this.pret;
   }
 
-  envoyer(cmd) { this.proc.stdin.write(cmd + '\n'); }
+  envoyer(cmd) { if (!this.mort) this.proc.stdin.write(cmd + '\n'); }
 
-  attendreMot(mot) { return new Promise(ok => this.ecouteurs.push({ mot, ok })); }
+  // Attend une ligne qui commence par "mot" (avec une limite de temps).
+  attendreMot(mot, delai = 60000) {
+    return new Promise((ok, ko) => {
+      if (this.mort) return ko(new Error(this.mort));
+      const e = { mot, ok, ko };
+      this.ecouteurs.push(e);
+      setTimeout(() => {
+        if (this.ecouteurs.includes(e)) { this.ecouteurs.splice(this.ecouteurs.indexOf(e), 1); ko(new Error('Stockfish ne répond pas (« ' + mot + ' » attendu)')); }
+      }, delai);
+    });
+  }
 
   recevoir(ligne) {
+    if (ligne.startsWith('id name ')) this.nomLu = ligne.slice(8);
     for (const e of [...this.ecouteurs]) {
       if (ligne.startsWith(e.mot)) { this.ecouteurs.splice(this.ecouteurs.indexOf(e), 1); e.ok(ligne); }
     }
@@ -61,6 +86,7 @@ export class MoteurNatif {
 
   chercher(fen, options = {}) {
     return new Promise((ok, ko) => {
+      if (this.mort) return ko(new Error(this.mort));
       this.file.push({ fen, options, ok, ko, lignes: [] });
       if (!this.enCours) this.suivante();
     });
@@ -82,7 +108,7 @@ export class MoteurNatif {
 
   nouvellePartie() { if (this.proc) this.envoyer('ucinewgame'); }
 
-  arreter() { if (this.proc) { this.envoyer('quit'); this.proc.stdin.end(); } }
+  arreter() { if (this.proc) { this.envoyer('quit'); this.mort = 'fini'; this.proc.removeAllListeners('exit'); this.proc.stdin.end(); } }
 }
 
 // Même découpage des lignes "info" que dans l'appli.
