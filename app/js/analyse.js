@@ -17,16 +17,16 @@ import { ouverture } from './ouvertures.js';
 
 // Les catégories, dans l'ordre d'affichage du résumé.
 export const CLASSES = {
-  brillant:    { nom: 'Brillant',         symbole: '!!', couleur: '#1bb8a6' },
-  tresbon:     { nom: 'Très bon',         symbole: '!',  couleur: '#5c8bc7' },
-  meilleur:    { nom: 'Meilleur',         symbole: '★',  couleur: '#7fb043' },
-  excellent:   { nom: 'Excellent',        symbole: '✓✓', couleur: '#7fb043' },
-  bon:         { nom: 'Bon',              symbole: '✓',  couleur: '#8fa98a' },
-  theorie:     { nom: 'Théorie',          symbole: 'Th', couleur: '#a98a64' },
-  imprecision: { nom: 'Imprécision',      symbole: '?!', couleur: '#e9b52b' },
-  erreur:      { nom: 'Erreur',           symbole: '?',  couleur: '#f08a3c' },
-  occasion:    { nom: 'Occasion manquée', symbole: '×',  couleur: '#e8665a' },
-  gaffe:       { nom: 'Gaffe',            symbole: '??', couleur: '#d93a2b' },
+  brillant:    { nom: 'Brillant',         symbole: '!!', couleur: '#26c2a3' },
+  tresbon:     { nom: 'Très bon',         symbole: '!',  couleur: '#749bbf' },
+  meilleur:    { nom: 'Meilleur',         symbole: '★',  couleur: '#81b64c' },
+  excellent:   { nom: 'Excellent',        symbole: '✓✓', couleur: '#96bc4b' },
+  bon:         { nom: 'Bon',              symbole: '✓',  couleur: '#96af8b' },
+  theorie:     { nom: 'Théorie',          symbole: 'Th', couleur: '#a88865' },
+  imprecision: { nom: 'Imprécision',      symbole: '?!', couleur: '#f7c045' },
+  erreur:      { nom: 'Erreur',           symbole: '?',  couleur: '#ffa459' },
+  occasion:    { nom: 'Occasion manquée', symbole: '×',  couleur: '#ff7769' },
+  gaffe:       { nom: 'Gaffe',            symbole: '??', couleur: '#fa412d' },
 };
 export const MAUVAIS = ['imprecision', 'erreur', 'occasion', 'gaffe'];
 

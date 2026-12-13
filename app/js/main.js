@@ -1,5 +1,14 @@
 // =====================================================================
-// main.js — L'interface : relie les écrans, l'échiquier et l'analyse
+// main.js — L'interface : écrans, échiquier, coach, graphe, bilan
+// ---------------------------------------------------------------------
+// Organisation du fichier :
+//   1. Outils et réglages
+//   2. Écran « Mes parties » (récupération, liste, robot)
+//   3. Écran « Bilan d'une partie » (échiquier, navigation, tes coups)
+//   4. L'analyse (2 passes : rapide puis profondeur 22)
+//   5. Affichage (coach, joueurs, barre d'éval, graphe, bande des coups)
+//   6. Feuilles du bas : Bilan, Détails, Réglages
+//   7. « Demander à Claude », démarrage
 // =====================================================================
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
@@ -9,46 +18,36 @@ import { Moteur } from './moteur.js';
 import { chargerOuvertures, ouverture } from './ouvertures.js';
 import { CLASSES, MAUVAIS, analyserPartie, evaluerPosition, classerCoup, chancesGain, inverser, scoreBlanc, uciDe } from './analyse.js';
 import { decrireCoup, decrireSuite, coupNumerote, pourquoiMauvais, sanFr, versCoup } from './commentaires.js';
+import { iconeClasse, badgeCase, iconeCadence } from './icones.js';
+import { dessinerGraphe } from './graphe.js';
+import { jouerSon, sonDuCoup, activerSons } from './sons.js';
 
 const $ = id => document.getElementById(id);
 const moteur = new Moteur();
 
-// ---------- Réglages (gardés dans le navigateur) ----------
-const reglages = { profondeur: 22, cloud: true, tables: true };
+// =====================================================================
+// 1. OUTILS ET RÉGLAGES
+// =====================================================================
+const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, pieces: 'maestro' };
 try { Object.assign(reglages, JSON.parse(localStorage.getItem('reglages') || '{}')); } catch (e) {}
 function sauverReglages() { try { localStorage.setItem('reglages', JSON.stringify(reglages)); } catch (e) {} }
+activerSons(reglages.sons);
+$('css-pieces').href = `pieces/${reglages.pieces}.css`;
 
-// ---------- État de l'appli ----------
-let pseudo = '';
-let toutesParties = [];      // toutes les parties récupérées
-let resumes = {};            // id de partie → { w, b } précisions (pour la liste)
-let filtreCadence = '', filtreTexte = '', nbAffichees = 40;
-
-let partie = null;           // partie ouverte
-let jeuPgn = null;           // coups de la partie (chess.js)
-let fens = [];               // fens[i] = position après i demi-coups
-let resultat = null;         // analyse complète (ou null)
-let ply = 0;                 // position affichée (0 = départ)
-let variante = null;         // { base: ply, coups: [{uci, fr, fen, fenAvant, eval, classe...}] }
-let orientation = 'white';
-let analyseAnnulee = false;
-let numeroAnalyse = 0;
-let cg = null;               // l'échiquier
-
-// ---------- Utilitaires d'affichage ----------
 const nf1 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'always' });
-const echapper = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const echapper = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// Score (point de vue des Blancs) → texte « +1,35 », « M3 », « −M2 », « Gain (table) »
-function texteScore(s) {
-  if (!s) return '…';
-  if (s.tb === 'nulle') return '0,00';
+// Score vu par les Blancs → texte : « +1,35 », « M3 », « −M2 »
+function texteScore(s, court = false) {
+  if (!s) return '';
   if (s.mat !== undefined) {
     if (s.mat === 0) return 'Mat';
     return (s.mat > 0 ? 'M' : '−M') + Math.abs(s.mat);
   }
-  return nf2.format(s.cp / 100).replace('-', '−');
+  const v = s.cp / 100;
+  if (court) return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1).replace('.', ',');
+  return nf2.format(v).replace('-', '−');
 }
 // Score vu par le joueur au trait → vu par les Blancs.
 const versBlanc = (s, fen) => (fen.split(' ')[1] === 'b' ? inverser(s) : s);
@@ -62,23 +61,28 @@ function toast(html, duree = 4000) {
 }
 
 // =====================================================================
-// ÉCRAN 1 : récupérer et lister les parties
+// 2. ÉCRAN « MES PARTIES »
 // =====================================================================
+let pseudo = '';
+let toutesParties = [];
+let resumes = {};            // id → { w, b } : précisions des parties déjà analysées
+let filtreCadence = '', filtreTexte = '', nbAffichees = 40;
+
 $('form-pseudo').addEventListener('submit', async e => {
   e.preventDefault();
   pseudo = $('pseudo').value.trim().toLowerCase();
   if (!pseudo) return;
+  $('pseudo').blur();
   $('etat-recup').textContent = 'Connexion à chess.com…';
   $('barre-recup').hidden = false;
   try {
     toutesParties = await recupererParties(pseudo, (fait, total) => {
-      $('etat-recup').textContent = `Mois récupérés : ${fait} / ${total}`;
+      $('etat-recup').textContent = `Récupération : mois ${fait} / ${total}`;
       $('barre-recup').firstElementChild.style.width = (100 * fait / total) + '%';
     });
-    $('etat-recup').textContent = `${toutesParties.length} parties terminées récupérées.`;
+    $('etat-recup').textContent = `${toutesParties.length} parties terminées.`;
   } catch (err) {
     $('etat-recup').textContent = 'Échec : ' + err.message;
-    // Si on avait déjà des parties en mémoire, on les montre quand même.
     toutesParties = await partiesEnMemoire(pseudo);
   }
   $('barre-recup').hidden = true;
@@ -98,18 +102,35 @@ for (const b of $('filtres').querySelectorAll('button')) {
 $('recherche').addEventListener('input', () => { filtreTexte = $('recherche').value.trim().toLowerCase(); nbAffichees = 40; afficherListe(); });
 $('plus').addEventListener('click', () => { nbAffichees += 40; afficherListe(); });
 
-// Résultat de la partie vu par toi : 'gagne' / 'perdu' / 'nulle'
+// Résultat vu par toi : 'gagne' / 'perdu' / 'nulle'
 function monResultat(p) {
   const moi = p.blanc.nom.toLowerCase() === pseudo ? p.blanc : p.noir;
   if (moi.resultat === 'win') return 'gagne';
   if (['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient'].includes(moi.resultat)) return 'nulle';
   return 'perdu';
 }
-const CADENCES = { bullet: 'Bullet', blitz: 'Blitz', rapid: 'Rapide', daily: 'Quotidienne' };
+const scoreDe = r => (r === 'win' ? '1' : ['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient'].includes(r) ? '½' : '0');
 
-function nomOuverturePgn(pgn) {
-  const u = (pgn.match(/\[ECOUrl "[^"]*\/openings\/([^"]*)"\]/) || [])[1];
-  return u ? decodeURIComponent(u).replace(/-/g, ' ').replace(/\.\.\./g, '…') : '';
+// Une ligne de l'historique : cadence, joueurs, score, précision, date.
+function ligneHistorique(p) {
+  const r = monResultat(p);
+  const jeSuisBlanc = p.blanc.nom.toLowerCase() === pseudo;
+  const res = resumes[p.id];
+  const date = new Date(p.fin * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  const nbCoups = Math.ceil(((p.pgn.split('\n\n')[1] || '').match(/\d+\./g) || []).length);
+  return `<li><button class="ligne-partie" data-id="${echapper(p.id)}">
+    ${iconeCadence(p.cadence)}
+    <span class="joueurs">
+      <span><i class="b"></i><b>${echapper(p.blanc.nom)}</b> <small>(${echapper(p.blanc.elo)})</small></span>
+      <span><i class="n"></i><b>${echapper(p.noir.nom)}</b> <small>(${echapper(p.noir.elo)})</small></span>
+    </span>
+    <span class="score"><span>${scoreDe(p.blanc.resultat)}</span><span>${scoreDe(p.noir.resultat)}</span>
+      <span class="signe ${r}">${{ gagne: '+', perdu: '−', nulle: '=' }[r]}</span></span>
+    <span class="cote-droit">
+      ${res ? `<span class="prec">${nf1.format(jeSuisBlanc ? res.w : res.b)} %</span>` : ''}
+      <span>${nbCoups} c.</span><span>${date}</span>
+    </span>
+  </button></li>`;
 }
 
 function afficherListe() {
@@ -117,22 +138,7 @@ function afficherListe() {
     (!filtreCadence || p.cadence === filtreCadence) &&
     (!filtreTexte || (p.blanc.nom + ' ' + p.noir.nom).toLowerCase().includes(filtreTexte)));
   $('filtres').hidden = $('recherche').hidden = toutesParties.length === 0;
-  $('compte-parties').textContent = toutesParties.length ? `${liste.length} parties` : '';
-  const ul = $('liste-parties');
-  ul.innerHTML = liste.slice(0, nbAffichees).map((p, i) => {
-    const r = monResultat(p);
-    const jeSuisBlanc = p.blanc.nom.toLowerCase() === pseudo;
-    const adv = jeSuisBlanc ? p.noir : p.blanc;
-    const date = new Date(p.fin * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
-    const res = resumes[p.id];
-    const prec = res ? `${nf1.format(jeSuisBlanc ? res.w : res.b)} %` : '';  // précision = analyse déjà prête
-    return `<li><button data-id="${echapper(p.id)}">
-      <span class="resultat ${r}">${{ gagne: 'G', perdu: 'P', nulle: '½' }[r]}</span>
-      <span class="adversaire">${jeSuisBlanc ? '♙' : '♟'} ${echapper(adv.nom)} (${echapper(adv.elo)})</span>
-      <span class="pastille">${prec}</span>
-      <span class="details">${CADENCES[p.cadence] || echapper(p.cadence)} · ${date}${nomOuverturePgn(p.pgn) ? ' · ' + echapper(nomOuverturePgn(p.pgn)) : ''}</span>
-    </button></li>`;
-  }).join('');
+  $('liste-parties').innerHTML = liste.slice(0, nbAffichees).map(ligneHistorique).join('');
   $('plus').hidden = liste.length <= nbAffichees;
 }
 
@@ -143,15 +149,9 @@ $('liste-parties').addEventListener('click', e => {
   if (p) ouvrirPartie(p);
 });
 
-// =====================================================================
-// ANALYSES PRÉPARÉES PAR LE ROBOT (GitHub, toutes les heures)
-// ---------------------------------------------------------------------
-// Le robot analyse tes 50 dernières parties avec Stockfish 19 natif et
-// publie les résultats ici. L'appli les télécharge à l'ouverture : elles
-// sont alors prêtes instantanément, même hors ligne.
-// Pour limiter la place : on garde ces 50 analyses + les 20 dernières
-// parties plus anciennes analysées en direct sur le téléphone.
-// =====================================================================
+// ---------- Analyses préparées par le robot (GitHub, toutes les heures) ----------
+// Le robot analyse tes 50 dernières parties avec Stockfish 19 natif.
+// On garde : ces 50 analyses + les 20 plus récentes faites en direct.
 const URL_ROBOT = 'https://raw.githubusercontent.com/dokjjl/analyse-echecs/main/analyses/';
 const MAX_ANALYSES_DIRECTES = 20;
 const nomFichierRobot = id => String(id).replace(/[^a-zA-Z0-9-]/g, '_') + '.json';
@@ -163,10 +163,8 @@ async function synchroniserRobot() {
     if (!r.ok) return;
     index = await r.json();
   } catch (e) { return; }
-  // Le robot ne travaille que pour un pseudo (robot/config.json).
   if (!pseudo || String(index.pseudo).toLowerCase() !== pseudo) return;
 
-  // 1) Télécharger les analyses qu'on n'a pas encore (ou moins profondes).
   let nouvelles = 0;
   for (const e of index.parties) {
     const locale = await lire('analyse:' + e.id);
@@ -179,9 +177,7 @@ async function synchroniserRobot() {
       nouvelles++;
     } catch (err) {}
   }
-
-  // 2) Ménage : analyses du robot sorties des 50 dernières → effacées ;
-  //    analyses faites en direct → on garde seulement les 20 plus récentes.
+  // Ménage pour limiter la place.
   const duRobot = new Set(index.parties.map(e => e.id));
   const directes = [];
   for (const cle of await clesAvec('analyse:')) {
@@ -195,13 +191,12 @@ async function synchroniserRobot() {
   for (const d of directes.slice(MAX_ANALYSES_DIRECTES)) { await supprimer(d.cle); delete resumes[d.id]; }
   await ecrire('resumes', resumes);
 
-  const heure = new Date(index.maj).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  $('etat-robot').textContent = `Robot : ${index.parties.length} parties analysées à l'avance (profondeur ${index.profondeur}, mis à jour le ${heure})` +
+  const heure = index.maj ? new Date(index.maj).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+  $('etat-robot').textContent = `Robot : ${index.parties.length} parties analysées d'avance (màj ${heure})` +
     (nouvelles ? ` · ${nouvelles} nouvelle${nouvelles > 1 ? 's' : ''}` : '');
   if (!$('accueil').hidden) afficherListe();
 }
 
-// Une seule analyse du robot (si la partie n'est pas encore synchronisée).
 async function analyseDuRobot(id) {
   try {
     const r = await fetch(URL_ROBOT + nomFichierRobot(id), { cache: 'no-store' });
@@ -210,39 +205,45 @@ async function analyseDuRobot(id) {
 }
 
 // =====================================================================
-// ÉCRAN 2 : une partie
+// 3. ÉCRAN « BILAN D'UNE PARTIE »
 // =====================================================================
+let partie = null;           // partie ouverte
+let historique = [];         // coups de la partie (chess.js, détaillés)
+let fens = [];               // fens[i] = position après i demi-coups
+let resultat = null;         // analyse (ou null)
+let ply = 0;                 // position affichée
+let variante = null;         // tes coups à toi : { base, coups: [...] }
+let orientation = 'white';
+let cg = null;               // l'échiquier
+let numeroAnalyse = 0, analyseAnnulee = false;
+let progres = null;          // { texte, pct } pendant l'analyse
+
 async function ouvrirPartie(p) {
   partie = p;
-  jeuPgn = new Chess();
-  jeuPgn.loadPgn(p.pgn);
-  const hist = jeuPgn.history({ verbose: true });
-  fens = hist.length ? [hist[0].before, ...hist.map(m => m.after)] : [jeuPgn.fen()];
+  const jeu = new Chess();
+  jeu.loadPgn(p.pgn);
+  historique = jeu.history({ verbose: true });
+  fens = historique.length ? [historique[0].before, ...historique.map(m => m.after)] : [jeu.fen()];
   variante = null;
   orientation = p.noir.nom.toLowerCase() === pseudo ? 'black' : 'white';
   ply = 0;
+  progres = null;
   $('accueil').hidden = true;
   $('partie').hidden = false;
   window.scrollTo(0, 0);
   $('titre-partie').textContent = `${p.blanc.nom} – ${p.noir.nom}`;
   if (!cg) creerEchiquier();
+  ajusterTaille();
   resultat = null;
-  rafraichir(); // affiche tout de suite la nouvelle partie (sans analyse)
+  rafraichir();
   resultat = await lire('analyse:' + p.id);
   if (!resultat || resultat.profondeur < reglages.profondeur) {
     const r = await analyseDuRobot(p.id);
     if (r && (!resultat || r.profondeur > resultat.profondeur)) { resultat = r; await sauverAnalyse(p, r); }
   }
-  if (resultat && resultat.profondeur !== reglages.profondeur) {
-    // Analyse faite à une autre profondeur : on la garde affichée mais on propose de refaire.
-  }
   rafraichir();
-  // Pas d'analyse, ou analyse moins profonde que le réglage : on lance / on affine.
+  // Pas d'analyse, ou analyse moins profonde que le réglage (et reprenable) : on lance.
   if (!resultat || (resultat.brut && resultat.profondeur < reglages.profondeur)) lancerAnalyse();
-  else {
-    $('lancer-analyse').hidden = resultat.profondeur >= reglages.profondeur;
-    $('lancer-analyse').textContent = `Réanalyser à la profondeur ${reglages.profondeur}`;
-  }
 }
 
 $('retour').addEventListener('click', () => {
@@ -252,19 +253,27 @@ $('retour').addEventListener('click', () => {
   afficherListe();
 });
 $('tourner').addEventListener('click', () => { orientation = orientation === 'white' ? 'black' : 'white'; rafraichir(); });
+
+// ---------- Navigation ----------
 $('nav-debut').addEventListener('click', () => allerA(0));
 $('nav-prec').addEventListener('click', () => (variante ? reculerVariante() : allerA(ply - 1)));
-$('nav-suiv').addEventListener('click', () => allerA(ply + 1));
+$('nav-suiv').addEventListener('click', () => allerA(ply + 1, true));
 $('nav-fin').addEventListener('click', () => allerA(fens.length - 1));
+$('btn-bilan').addEventListener('click', ouvrirBilan);
 document.addEventListener('keydown', e => {
-  if ($('partie').hidden || e.target.tagName === 'INPUT') return;
+  if ($('partie').hidden || e.target.tagName === 'INPUT' || !$('voile').hidden) return;
   if (e.key === 'ArrowLeft') $('nav-prec').click();
   if (e.key === 'ArrowRight') $('nav-suiv').click();
+  if (e.key === 'ArrowUp') allerA(0);
+  if (e.key === 'ArrowDown') allerA(fens.length - 1);
 });
 
-function allerA(n) {
+// avecSon : on joue le bruit du coup quand on avance d'un seul coup.
+function allerA(n, avecSon = false) {
+  const avant = ply;
   variante = null;
   ply = Math.max(0, Math.min(fens.length - 1, n));
+  if (avecSon && ply === avant + 1) sonDuCoup(historique[ply - 1]);
   rafraichir();
 }
 
@@ -272,18 +281,45 @@ function allerA(n) {
 function creerEchiquier() {
   cg = Chessground($('plateau'), {
     coordinates: true,
-    animation: { duration: 180 },
+    animation: { enabled: true, duration: 170 },
     highlight: { lastMove: true, check: true },
     movable: { free: false, showDests: true, events: { after: quandJeJoue } },
+    draggable: { enabled: true, showGhost: true, distance: 3, autoDistance: true },
+    selectable: { enabled: true },
     premovable: { enabled: false },
-    drawable: { enabled: true, visible: true },
+    drawable: {
+      enabled: true, visible: true,
+      brushes: {
+        // Flèches semi-transparentes, épaisses, comme sur les sites d'échecs habituels
+        meilleur: { key: 'mb', color: '#81b64c', opacity: 0.85, lineWidth: 13 },
+        joue:     { key: 'mj', color: '#fa412d', opacity: 0.55, lineWidth: 11 },
+        green:    { key: 'g', color: '#81b64c', opacity: 0.85, lineWidth: 13 },
+        red:      { key: 'r', color: '#fa412d', opacity: 0.8, lineWidth: 13 },
+        blue:     { key: 'b', color: '#52a8e8', opacity: 0.8, lineWidth: 13 },
+        yellow:   { key: 'y', color: '#ffaa00', opacity: 0.8, lineWidth: 13 },
+      },
+    },
   });
 }
 
-// Position affichée en ce moment (partie ou variante).
+// Taille de l'échiquier : la plus grande possible SANS avoir à faire défiler.
+function ajusterTaille() {
+  const col = document.querySelector('.colonne-jeu');
+  const largeur = (col ? col.clientWidth : window.innerWidth) - 16 - 12; // barre d'éval + marges
+  const autres = 52 /* barre haut */ + 130 /* coach */ + 60 /* joueurs */ + 54 /* graphe */ + 46 /* coups */ + 64 /* barre bas */;
+  const hauteur = window.innerHeight - autres;
+  const taille = Math.max(240, Math.floor(Math.min(largeur, hauteur, 720) / 8) * 8);
+  document.documentElement.style.setProperty('--taille', taille + 'px');
+  // La place qui reste en hauteur va au coach (plus de texte visible), sans jamais faire défiler.
+  const coach = Math.max(136, Math.min(240, window.innerHeight - (autres - 130) - taille - 12));
+  document.documentElement.style.setProperty('--coach', coach + 'px');
+  document.documentElement.style.setProperty('--lignes', String(Math.max(2, Math.floor((coach - 100) / 19))));
+  if (cg) cg.redrawAll();
+}
+window.addEventListener('resize', () => { ajusterTaille(); rafraichir(); });
+
 const fenActuelle = () => (variante && variante.coups.length ? variante.coups.at(-1).fen : fens[ply]);
 
-// Coups légaux pour l'échiquier (Map : case de départ → cases d'arrivée).
 function coupsLegaux(fen) {
   const dests = new Map();
   for (const m of new Chess(fen).moves({ verbose: true })) {
@@ -298,17 +334,15 @@ async function quandJeJoue(orig, dest) {
   const fenAvant = fenActuelle();
   const jeu = new Chess(fenAvant);
   const piece = jeu.get(orig);
-  // Promotion : dame automatiquement.
   const promo = piece && piece.type === 'p' && (dest[1] === '8' || dest[1] === '1') ? 'q' : undefined;
   const m = jeu.move({ from: orig, to: dest, promotion: promo });
+  sonDuCoup(m);
   const uci = uciDe(m);
   // C'est le coup de la partie ? On avance simplement.
-  if (!variante && ply < fens.length - 1 && uciDe(jeuPgn.history({ verbose: true })[ply]) === uci) {
-    allerA(ply + 1);
-    return;
-  }
+  if (!variante && ply < fens.length - 1 && uciDe(historique[ply]) === uci) { allerA(ply + 1); return; }
   if (!variante) variante = { base: ply, coups: [] };
-  const coup = { uci, fr: sanFr(m.san), fenAvant, fen: jeu.fen(), from: m.from, to: m.to, captured: m.captured || null, enCours: true };
+  const coup = { uci, fr: sanFr(m.san), san: m.san, fenAvant, fen: jeu.fen(), from: m.from, to: m.to,
+                 captured: m.captured || null, enCours: true, precedent: variante.coups.at(-1) || historique[ply - 1] || null };
   variante.coups.push(coup);
   rafraichir();
   await analyserCoupVariante(coup);
@@ -319,9 +353,8 @@ function reculerVariante() {
   if (!variante.coups.length) variante = null;
   rafraichir();
 }
-$('quitter-variante').addEventListener('click', () => { variante = null; rafraichir(); });
 
-// Stockfish note ton coup : même méthode que pour la partie.
+// Stockfish note ton coup avec la même méthode que pour la partie.
 async function analyserCoupVariante(coup) {
   await moteur.demarrer();
   const ctx = { moteur, profondeur: reglages.profondeur, cloud: reglages.cloud, tables: reglages.tables, prioritaire: true };
@@ -329,7 +362,7 @@ async function analyserCoupVariante(coup) {
     const avant = await evaluerPosition(coup.fenAvant, coup.uci, ctx);
     const apres = await evaluerPosition(coup.fen, null, ctx);
     const camp = coup.fenAvant.split(' ')[1];
-    const elo = partie ? (camp === 'w' ? partie.blanc.elo : partie.noir.elo) : null;
+    const elo = camp === 'w' ? partie.blanc.elo : partie.noir.elo;
     Object.assign(coup, classerCoup({ fenAvant: coup.fenAvant, uci: coup.uci, lignes: avant.lignes, joue: avant.joue, elo, theorie: false }));
     coup.lignesAvant = avant.lignes;
     coup.lignesApres = apres.lignes;
@@ -341,67 +374,44 @@ async function analyserCoupVariante(coup) {
 }
 
 // =====================================================================
-// L'ANALYSE DE LA PARTIE
+// 4. L'ANALYSE (passe rapide, puis affinage à la profondeur choisie)
 // =====================================================================
-$('lancer-analyse').addEventListener('click', () => {
-  // Analyse plus profonde que le réglage, ou sans données brutes : on repart de zéro.
-  if (resultat && (!resultat.brut || resultat.profondeur > reglages.profondeur)) resultat = null;
-  lancerAnalyse();
-});
-$('arreter').addEventListener('click', () => arreterAnalyse());
-
 let verrouEcran = null;
-const PROFONDEUR_RAPIDE = 12; // 1re passe : tout le bilan en quelques secondes
+const PROFONDEUR_RAPIDE = 12;
 
-// L'analyse se fait en 2 passes :
-//  1) passe RAPIDE (profondeur 12) → classement, précision, résumé affichés très vite ;
-//  2) AFFINAGE à la profondeur choisie (22) → chaque position est refaite, et l'écran
-//     se met à jour au fur et à mesure. Si tu arrêtes, le travail fait est gardé.
 async function lancerAnalyse() {
   const numero = ++numeroAnalyse;
   const annule = () => analyseAnnulee || numero !== numeroAnalyse;
   analyseAnnulee = false;
-  $('lancer-analyse').hidden = true;
-  $('analyse-en-cours').hidden = false;
-  $('texte-progres').textContent = 'Démarrage de Stockfish…';
-  $('barre-progres').style.width = '0';
-  // Empêche l'iPhone de se mettre en veille pendant l'analyse (si possible).
+  progres = { texte: 'Démarrage de Stockfish…', pct: 0 };
+  rafraichir();
   try { verrouEcran = await navigator.wakeLock.request('screen'); } catch (e) {}
   const p = partie;
   try {
     await moteur.demarrer();
     const cible = reglages.profondeur;
-    const infoMoteur = prof => `Stockfish 19 · ${moteur.threads} cœur${moteur.threads > 1 ? 's' : ''} · profondeur ${prof}` +
-      (moteur.multiCoeur ? '' : ' · (1 cœur : ouvre l\'appli directement, pas dans un aperçu)');
-
-    // --- Passe 1 : rapide (sauf si on a déjà une analyse) ---
+    // Passe 1 : rapide (tout le bilan en quelques secondes)
     if (!resultat || !resultat.brut) {
-      const rapide = Math.min(PROFONDEUR_RAPIDE, cible);
-      $('info-moteur').textContent = infoMoteur(rapide);
       resultat = await analyserPartie(p, {
-        moteur, profondeur: rapide, cloud: reglages.cloud, tables: reglages.tables, annule,
+        moteur, profondeur: Math.min(PROFONDEUR_RAPIDE, cible), cloud: reglages.cloud, tables: reglages.tables, annule,
         progres: suiviProgres('Analyse rapide'),
       });
       if (annule()) return;
       await sauverAnalyse(p, resultat);
       rafraichir();
     }
-
-    // --- Passe 2 : affinage jusqu'à la profondeur choisie ---
+    // Passe 2 : affinage, l'écran se met à jour au fur et à mesure
     if (resultat.profondeur < cible) {
-      $('info-moteur').textContent = infoMoteur(cible);
       let dernierAffichage = 0, derniereSauvegarde = performance.now();
       const fin = await analyserPartie(p, {
         moteur, profondeur: cible, cloud: false, tables: reglages.tables, annule,
         evalsDepart: resultat.brut,
-        progres: suiviProgres(`Affinage profondeur ${cible}`),
+        progres: suiviProgres(`Affinage (profondeur ${cible})`),
         surMiseAJour: r => {
           if (annule()) return;
-          r.profondeur = resultat.profondeur; // pas encore fini : on garde l'ancienne étiquette
+          r.profondeur = resultat.profondeur;
           resultat = r;
-          // On redessine au plus toutes les 1,5 s pour ne pas gêner la navigation.
           if (performance.now() - dernierAffichage > 1500) { dernierAffichage = performance.now(); rafraichir(); }
-          // Sauvegarde régulière : si tu quittes, l'affinage reprendra où il en était.
           if (performance.now() - derniereSauvegarde > 10000) { derniereSauvegarde = performance.now(); sauverAnalyse(p, r); }
         },
       });
@@ -409,30 +419,37 @@ async function lancerAnalyse() {
       resultat = fin;
       await sauverAnalyse(p, fin);
     }
-    $('analyse-en-cours').hidden = true;
+    progres = null;
     rafraichir();
   } catch (e) {
     if (numero === numeroAnalyse) {
-      $('analyse-en-cours').hidden = true;
-      $('lancer-analyse').hidden = false;
-      $('lancer-analyse').textContent = 'Relancer l\'analyse';
+      progres = null;
       if (e.message !== 'annulé') toast('Analyse interrompue : ' + echapper(e.message));
+      rafraichir();
     }
   } finally {
     try { if (verrouEcran) await verrouEcran.release(); } catch (e) {}
   }
 }
 
-// Met à jour la barre de progression (avec une estimation du temps restant).
 function suiviProgres(libelle) {
   const debut = performance.now();
   return (fait, total) => {
     const s = (performance.now() - debut) / 1000;
     const reste = fait > 2 ? Math.round(s / fait * (total - fait)) : null;
-    $('texte-progres').textContent = `${libelle} : ${fait} / ${total}` +
-      (reste !== null && reste > 0 ? ` · reste ≈ ${reste < 60 ? reste + ' s' : Math.round(reste / 60) + ' min'}` : '');
-    $('barre-progres').style.width = (100 * fait / total) + '%';
+    progres = { texte: `${libelle} : ${fait}/${total}` + (reste ? ` · ≈ ${reste < 60 ? reste + ' s' : Math.round(reste / 60) + ' min'}` : ''), pct: 100 * fait / total };
+    const barre = document.querySelector('.coach-progres div');
+    const txt = document.querySelector('.coach-etat');
+    if (barre) barre.style.width = progres.pct + '%';
+    if (txt) txt.textContent = progres.texte;
   };
+}
+
+function arreterAnalyse() {
+  analyseAnnulee = true;
+  numeroAnalyse++;
+  moteur.toutArreter();
+  progres = null;
 }
 
 async function sauverAnalyse(p, res) {
@@ -441,165 +458,251 @@ async function sauverAnalyse(p, res) {
   await ecrire('resumes', resumes);
 }
 
-function arreterAnalyse() {
-  analyseAnnulee = true;
-  numeroAnalyse++;
-  moteur.toutArreter();
-  $('analyse-en-cours').hidden = true;
-  if (partie) {
-    $('lancer-analyse').hidden = false;
-    $('lancer-analyse').textContent = !resultat ? 'Analyser la partie'
-      : resultat.profondeur < reglages.profondeur ? `Reprendre l'affinage (profondeur ${reglages.profondeur})` : 'Réanalyser';
-  }
+// =====================================================================
+// 5. AFFICHAGE
+// =====================================================================
+// Toutes les infos sur le coup n° i de la partie (i = 0 : 1er demi-coup).
+function infosCoup(i) {
+  const m = historique[i];
+  const base = { uci: uciDe(m), fr: sanFr(m.san), san: m.san, from: m.from, to: m.to, fenAvant: fens[i], fen: fens[i + 1], index: i, precedent: historique[i - 1] || null };
+  if (!resultat) return base;
+  return { ...base, ...resultat.coups[i], lignesAvant: resultat.positions[i].lignes, lignesApres: resultat.positions[i + 1].lignes };
 }
+const coupAffiche = () => (variante && variante.coups.length ? variante.coups.at(-1) : (ply > 0 ? infosCoup(ply - 1) : null));
 
-// =====================================================================
-// AFFICHAGE
-// =====================================================================
 function rafraichir() {
-  if (!partie) return;
+  if (!partie || !cg) return;
   const fen = fenActuelle();
   const jeu = new Chess(fen);
-  const coupCourant = variante && variante.coups.length ? variante.coups.at(-1) : (ply > 0 ? infosCoup(ply - 1) : null);
-
-  // --- Échiquier ---
+  const c = coupAffiche();
+  const trait = jeu.turn() === 'w' ? 'white' : 'black';
   cg.set({
-    fen,
-    orientation,
-    turnColor: jeu.turn() === 'w' ? 'white' : 'black',
-    check: jeu.inCheck(),
-    lastMove: coupCourant ? [coupCourant.from, coupCourant.to] : undefined,
-    movable: { color: jeu.turn() === 'w' ? 'white' : 'black', dests: coupsLegaux(fen) },
+    fen, orientation, turnColor: trait, check: jeu.inCheck(),
+    lastMove: c ? [c.from, c.to] : undefined,
+    movable: { color: trait, dests: coupsLegaux(fen) },
   });
-  cg.setAutoShapes(formesSurEchiquier(coupCourant));
-
-  // --- Joueurs (en haut celui qui est en face) ---
-  const blanc = `${echapper(partie.blanc.nom)} <span>${echapper(partie.blanc.elo)}</span>`;
-  const noir = `${echapper(partie.noir.nom)} <span>${echapper(partie.noir.elo)}</span>`;
-  const precW = resultat ? ` <span>${nf1.format(resultat.resume.w.precision)} %</span>` : '';
-  const precB = resultat ? ` <span>${nf1.format(resultat.resume.b.precision)} %</span>` : '';
-  $('joueur-haut').innerHTML = orientation === 'white' ? `<div>♟ ${noir}</div>${precB}` : `<div>♙ ${blanc}</div>${precW}`;
-  $('joueur-bas').innerHTML = orientation === 'white' ? `<div>♙ ${blanc}</div>${precW}` : `<div>♟ ${noir}</div>${precB}`;
-
-  // --- Barre d'évaluation ---
-  let sBlanc = null;
-  if (variante && variante.coups.length) sBlanc = variante.coups.at(-1).evalBlanc || null;
-  else if (resultat) sBlanc = resultat.evalBlanc[ply];
-  const pctBlanc = sBlanc ? chancesGain(sBlanc) : 50;
-  $('eval-blanc').style.height = pctBlanc + '%';
-  $('barre-eval').classList.toggle('retournee', orientation === 'black');
-  $('eval-texte').textContent = sBlanc ? texteScore(sBlanc) : '';
-  $('eval-texte').style.color = pctBlanc >= 50 ? '#403d38' : '#f2efe9';
-  $('eval-texte').style.top = (pctBlanc >= 50) === (orientation === 'white') ? 'auto' : '4px';
-  $('eval-texte').style.bottom = (pctBlanc >= 50) === (orientation === 'white') ? '4px' : 'auto';
-
-  // --- Ouverture ---
-  let ouv = null;
-  for (let i = Math.min(ply, fens.length - 1); i >= 0 && !ouv; i--) ouv = ouverture(fens[i]);
-  $('ouverture').innerHTML = ouv ? `<b>${echapper(ouv.eco)}</b> · ${echapper(ouv.nom)}` : '';
-
-  afficherCarteCoup(coupCourant);
-  afficherLignesMoteur();
-  afficherVariante();
-  afficherResume();
-  afficherListeCoups();
+  cg.setAutoShapes(formes(c));
+  afficherJoueurs();
+  afficherBarreEval();
+  afficherCoach(c);
+  afficherGraphe();
+  afficherBandeCoups();
+  if (getComputedStyle($('panneau-droit')).display !== 'none') $('panneau-droit').innerHTML = htmlBilan();
 }
 
-// Toutes les infos sur le coup n° i de la partie (i = 0 pour le 1er demi-coup).
-function infosCoup(i) {
-  const m = jeuPgn.history({ verbose: true })[i];
-  const precedent = i > 0 ? jeuPgn.history({ verbose: true })[i - 1] : null;
-  const base = { uci: uciDe(m), fr: sanFr(m.san), from: m.from, to: m.to, fenAvant: fens[i], fen: fens[i + 1], index: i, precedent };
-  if (!resultat) return base;
-  const c = resultat.coups[i];
-  return { ...base, ...c, lignesAvant: resultat.positions[i].lignes, lignesApres: resultat.positions[i + 1].lignes };
-}
-
-// Flèche du meilleur coup + pastille de couleur sur la case d'arrivée.
-function formesSurEchiquier(c) {
-  const formes = [];
-  if (!c || !c.classe) return formes;
-  const def = CLASSES[c.classe];
-  formes.push({
-    orig: c.to,
-    customSvg: { html: `<g><circle cx="80" cy="20" r="17" fill="${def.couleur}" stroke="#fff" stroke-width="3"/><text x="80" y="26.5" font-size="${def.symbole.length > 1 ? 17 : 20}" font-weight="800" text-anchor="middle" fill="#fff" font-family="-apple-system,sans-serif">${def.symbole}</text></g>` },
-  });
+// Flèche verte du meilleur coup + pastille du type de coup sur la case d'arrivée.
+function formes(c) {
+  const f = [];
+  if (!c || !c.classe) return f;
+  f.push({ orig: c.to, customSvg: { html: badgeCase(c.classe) } });
   const meilleur = c.lignesAvant && c.lignesAvant[0] && c.lignesAvant[0].pv[0];
   if (meilleur && meilleur !== c.uci && !['theorie', 'meilleur', 'brillant', 'tresbon'].includes(c.classe)) {
-    formes.push({ orig: meilleur.slice(0, 2), dest: meilleur.slice(2, 4), brush: 'green' });
+    f.push({ orig: meilleur.slice(0, 2), dest: meilleur.slice(2, 4), brush: 'meilleur' });
   }
-  return formes;
+  return f;
 }
 
-const nomCamp = fen => (fen.split(' ')[1] === 'w' ? 'Blancs' : 'Noirs');
+function afficherJoueurs() {
+  const carte = (camp) => {
+    const j = camp === 'w' ? partie.blanc : partie.noir;
+    const prec = resultat ? `<span class="prec">${nf1.format(resultat.resume[camp].precision)}</span>` : '';
+    return `<span class="avatar ${camp === 'w' ? 'b' : 'n'}">${echapper(j.nom[0].toUpperCase())}</span>` +
+      `<span class="nom">${echapper(j.nom)}</span><span class="elo">(${echapper(j.elo)})</span>${prec}`;
+  };
+  $('joueur-haut').innerHTML = carte(orientation === 'white' ? 'b' : 'w');
+  $('joueur-bas').innerHTML = carte(orientation === 'white' ? 'w' : 'b');
+}
 
-// La carte qui explique le coup affiché.
-function afficherCarteCoup(c) {
-  const carte = $('carte-coup');
+// Score affiché (vu des Blancs) pour la position à l'écran.
+function scoreActuel() {
+  if (variante && variante.coups.length) return variante.coups.at(-1).evalBlanc || null;
+  return resultat ? resultat.evalBlanc[ply] : null;
+}
+
+function afficherBarreEval() {
+  const s = scoreActuel();
+  const pct = s ? chancesGain(s) : 50;
+  $('eval-blanc').style.height = pct + '%';
+  $('barre-eval').classList.toggle('retournee', orientation === 'black');
+  const t = $('eval-texte');
+  t.textContent = s ? texteScore(s, true).replace('+', '') : '';
+  // Le chiffre s'écrit du côté de celui qui a l'avantage.
+  const blancAvantage = pct >= 50;
+  const enBas = blancAvantage === (orientation === 'white');
+  t.style.top = enBas ? 'auto' : '3px';
+  t.style.bottom = enBas ? '3px' : 'auto';
+  t.style.color = blancAvantage ? '#262421' : '#f0efeb';
+}
+
+// Phrase du coach selon le type de coup.
+const PHRASES = {
+  brillant: 'est brillant', tresbon: 'est un très bon coup', meilleur: 'est le meilleur coup',
+  excellent: 'est excellent', bon: 'est un bon coup', theorie: 'est un coup de théorie',
+  imprecision: 'est une imprécision', erreur: 'est une erreur', occasion: 'est une occasion manquée', gaffe: 'est une gaffe',
+};
+
+function afficherCoach(c) {
+  const z = $('coach');
+  const barre = progres ? `<div class="coach-progres"><div style="width:${progres.pct}%"></div></div>` : '';
+  const etat = progres ? `<div class="coach-texte coach-etat">${echapper(progres.texte)}</div>` : '';
+
+  // Position de départ : petit résumé de la partie.
   if (!c) {
-    carte.innerHTML = `<p>Position de départ. ${resultat ? 'Avance coup par coup avec ▶, ou touche un coup dans la liste.' : 'Les coups apparaissent dès que l\'analyse avance.'}</p><p class="petit">Tu peux aussi déplacer les pièces pour essayer tes propres coups : Stockfish les note.</p>`;
+    const r = resultat && resultat.resume;
+    z.innerHTML = `<div class="coach-tete"><span class="coach-titre">Bilan de la partie</span></div>` +
+      (r ? `<div class="coach-ligne">Précision : <b>${nf1.format(r.w.precision)}</b> (Blancs) · <b>${nf1.format(r.b.precision)}</b> (Noirs)</div>`
+         : `<div class="coach-ligne">Analyse en préparation…</div>`) +
+      (etat || `<div class="coach-texte">Touche ▶ pour revoir chaque coup. Déplace une pièce pour tester tes idées.</div>`) +
+      `<div class="coach-actions">${resultat ? '<button class="vert" data-action="commencer">Commencer</button><button class="gris" data-action="bilan">Bilan complet</button>' : ''}</div>` + barre;
     return;
   }
   const num = coupNumerote(c.fenAvant, c.uci);
-  if (c.enCours) { carte.innerHTML = `<h3>${echapper(num)}</h3><p>Stockfish réfléchit à ton coup…</p>`; return; }
-  if (!c.classe) { carte.innerHTML = `<h3>${echapper(num)}</h3><p class="petit">Pas encore analysé.</p>`; return; }
-
-  const def = CLASSES[c.classe];
-  const tags = decrireCoup(c.fenAvant, c.uci, c.precedent).tags;
-  let html = `<h3><span class="symbole" style="background:${def.couleur}">${def.symbole}</span>${echapper(num)} : ${def.nom.toLowerCase()}</h3>`;
-  if (tags.length) html += `<p class="petit">${echapper(tags.join(' · '))}</p>`;
-
+  if (c.enCours || !c.classe) {
+    z.innerHTML = `<div class="coach-tete"><span class="coach-titre">${echapper(num)}</span></div>` +
+      `<div class="coach-ligne">${c.enCours ? 'Stockfish réfléchit à ton coup…' : 'Pas encore analysé.'}</div>` + etat +
+      (variante ? '<div class="coach-actions"><button class="gris" data-action="revenir">↩ Revenir à la partie</button></div>' : '') + barre;
+    return;
+  }
+  const s = c.evalBlanc || (resultat && !variante ? resultat.evalBlanc[ply] : null);
+  const pucheEval = s ? `<span class="puce-eval ${chancesGain(s) < 50 ? 'noir' : ''}">${texteScore(s, true)}</span>` : '';
+  let ligne2 = '', texte = '';
   const meilleur = c.lignesAvant && c.lignesAvant[0];
-  const pertePct = nf1.format(c.perte);
-  if (c.classe === 'theorie') html += `<p>Coup connu de la théorie des ouvertures.</p>`;
-  else if (c.classe === 'brillant') html += `<p>Sacrifice juste : du matériel est offert, et c'est le meilleur coup (ou presque).</p>`;
-  else if (c.classe === 'tresbon') html += `<p>Le seul bon coup : les autres faisaient perdre beaucoup.</p>`;
-  else if (c.classe === 'meilleur') {
-    html += meilleur && meilleur.pv[0] !== c.uci
-      ? `<p>Aussi bon que le choix de Stockfish, ${echapper(coupNumerote(c.fenAvant, meilleur.pv[0]))}.</p>`
-      : `<p>C'est le coup de Stockfish.</p>`;
-  }
-  else html += `<p>Perte : ${pertePct} % de chances de gain (${nf1.format(c.winMeilleur)} % → ${nf1.format(c.winJoue)} %).</p>`;
-  if (c.classe === 'occasion') html += `<p>Le coup précédent était une erreur de l'adversaire, et ce coup laisse passer l'occasion d'en profiter.</p>`;
-
-  // Pour un coup raté : le meilleur coup, la suite commentée, et pourquoi le tien est moins bon.
-  if (meilleur && meilleur.pv[0] !== c.uci && !['theorie', 'meilleur'].includes(c.classe)) {
+  const estMeilleur = !meilleur || meilleur.pv[0] === c.uci || ['meilleur', 'brillant', 'tresbon', 'theorie'].includes(c.classe);
+  if (!estMeilleur) {
     const d = decrireCoup(c.fenAvant, meilleur.pv[0], c.precedent);
-    html += `<p><b>Meilleur coup : ${echapper(coupNumerote(c.fenAvant, meilleur.pv[0]))}</b>${d.tags.length ? ' — ' + echapper(d.tags.join(', ')) : ''} (${texteScore(versBlanc(meilleur.score, c.fenAvant))})</p>`;
-    html += `<p class="suite">${echapper(decrireSuite(c.fenAvant, meilleur.pv, 8, c.precedent))}</p>`;
-    if (MAUVAIS.includes(c.classe)) {
-      const pourquoi = pourquoiMauvais(c.fenAvant, c.uci, c.lignesApres);
-      if (pourquoi.length) html += `<p><b>Pourquoi ce coup est moins bon :</b> ${echapper(pourquoi.join(' '))}</p>`;
-    }
+    ligne2 = `Meilleur : <b>${echapper(d.fr)}</b>${d.tags.length ? ' — ' + echapper(d.tags[0]) : ''}`;
+    texte = MAUVAIS.includes(c.classe) ? pourquoiMauvais(c.fenAvant, c.uci, c.lignesApres).join(' ') : `Perte : ${nf1.format(c.perte)} % de chances de gain.`;
+  } else {
+    const tags = decrireCoup(c.fenAvant, c.uci, c.precedent).tags;
+    ligne2 = tags.length ? echapper(tags.join(' · ')) : (c.classe === 'theorie' ? 'Coup connu des ouvertures.' : 'Rien à redire.');
+    texte = { brillant: 'Sacrifice juste : du matériel est offert, et c\'est le meilleur coup.', tresbon: 'Le seul coup qui tenait : les autres perdaient beaucoup.' }[c.classe] || '';
   }
-  html += `<div class="boutons"><button class="secondaire" id="demander">Demander à Claude</button>`;
-  if (!variante && meilleur && meilleur.pv[0] !== c.uci) html += `<button class="secondaire" id="jouer-meilleur">Jouer le meilleur coup</button>`;
-  html += `</div>`;
-  carte.innerHTML = html;
-  $('demander').addEventListener('click', () => demanderAClaude(c));
-  const jm = $('jouer-meilleur');
-  if (jm) jm.addEventListener('click', () => {
-    // On revient avant le coup et on joue le meilleur coup en variante.
-    const m = versCoup(meilleur.pv[0]);
-    if (c.index !== undefined) { ply = c.index; variante = null; }
+  if (c.classe === 'occasion') texte = 'L\'adversaire venait de se tromper : il y avait mieux à prendre. ' + texte;
+  if (etat) texte = '';
+  const actions = [];
+  if (!estMeilleur) actions.push('<button class="vert" data-action="meilleur">Meilleur coup</button>');
+  actions.push('<button class="gris" data-action="details">Détails</button>');
+  actions.push('<button class="gris" data-action="claude">Demander à Claude</button>');
+  if (variante) actions.push('<button class="gris" data-action="revenir">↩ Partie</button>');
+  z.innerHTML =
+    `<div class="coach-tete">${iconeClasse(c.classe, 26)}<span class="coach-titre">${variante ? 'Ton coup ' : ''}${echapper(sanFr(c.san || c.fr))} ${PHRASES[c.classe]}</span>${pucheEval}</div>` +
+    `<div class="coach-ligne">${ligne2}</div>` +
+    (texte ? `<div class="coach-texte">${echapper(texte)}</div>` : etat) +
+    `<div class="coach-actions">${actions.join('')}</div>` + barre;
+}
+
+// Boutons du coach.
+$('coach').addEventListener('click', e => {
+  const b = e.target.closest('button[data-action]');
+  if (!b) return;
+  const c = coupAffiche();
+  const a = b.dataset.action;
+  if (a === 'commencer') allerA(1, true);
+  else if (a === 'bilan') ouvrirBilan();
+  else if (a === 'details') ouvrirDetails(c);
+  else if (a === 'claude') demanderAClaude(c);
+  else if (a === 'revenir') { variante = null; rafraichir(); }
+  else if (a === 'meilleur') {
+    // On revient juste avant le coup et on joue le meilleur coup en « variante ».
+    const m = versCoup(c.lignesAvant[0].pv[0]);
+    if (!variante) { ply = c.index; } else { variante.coups.pop(); if (!variante.coups.length) variante = null; }
+    rafraichir();
     quandJeJoue(m.from, m.to);
+  }
+});
+
+function afficherGraphe() {
+  dessinerGraphe($('graphe'), {
+    valeurs: resultat ? resultat.evalBlanc.map(s => chancesGain(s)) : null,
+    classes: resultat ? resultat.coups.map(c => c.classe) : null,
+    ply,
+    allerA: n => { if (n !== ply || variante) allerA(n); },
   });
 }
 
-// Les 2 lignes de Stockfish pour la position affichée.
-function afficherLignesMoteur() {
-  const zone = $('lignes-moteur');
-  let lignes = null, fen = fenActuelle();
-  if (variante && variante.coups.length) lignes = variante.coups.at(-1).lignesApres;
-  else if (resultat) lignes = resultat.positions[ply] && resultat.positions[ply].lignes;
-  if (!lignes || !lignes.length) { zone.hidden = true; return; }
-  zone.hidden = false;
-  const source = !variante && resultat ? resultat.positions[ply].source : 'stockfish';
-  zone.innerHTML = `<p class="petit">Lignes (${echapper(source)}) — ${nomCamp(fen)} au trait</p>` + lignes.map(l =>
-    `<p><span class="eval">${texteScore(versBlanc(l.score, fen))}</span> ${echapper(suiteCourte(fen, l.pv, 10))}</p>`).join('');
+// Bande horizontale des coups, centrée sur le coup affiché.
+const ICONES_BANDE = ['brillant', 'tresbon', 'imprecision', 'erreur', 'occasion', 'gaffe'];
+function afficherBandeCoups() {
+  let html = '';
+  historique.forEach((m, j) => {
+    if (j % 2 === 0) html += `<span class="num">${j / 2 + 1}.</span>`;
+    const c = resultat && resultat.coups[j];
+    const icone = c && ICONES_BANDE.includes(c.classe) ? iconeClasse(c.classe, 15) : '';
+    html += `<button class="coup${!variante && ply === j + 1 ? ' courant' : ''}" data-ply="${j + 1}">${icone}${echapper(sanFr(m.san))}</button>`;
+    // Tes coups à toi s'affichent juste après le coup d'où ils partent.
+    if (variante && variante.base === j + 1) {
+      html += variante.coups.map((v, k) => `<button class="coup variante${k === variante.coups.length - 1 ? ' courant' : ''}" data-var="${k}">${v.classe ? iconeClasse(v.classe, 15) : ''}${echapper(v.fr)}</button>`).join('');
+    }
+  });
+  if (variante && variante.base === 0) html = variante.coups.map((v, k) => `<button class="coup variante courant" data-var="${k}">${echapper(v.fr)}</button>`).join('') + html;
+  const z = $('bande-coups');
+  z.innerHTML = html;
+  const cur = z.querySelector('.courant');
+  if (cur) z.scrollLeft = cur.offsetLeft - z.clientWidth / 2 + cur.clientWidth / 2;
+  else if (ply === 0) z.scrollLeft = 0;
+}
+$('bande-coups').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.ply) allerA(+b.dataset.ply);
+  else if (b.dataset.var !== undefined) { variante.coups = variante.coups.slice(0, +b.dataset.var + 1); rafraichir(); }
+});
+
+// =====================================================================
+// 6. FEUILLES DU BAS : Bilan, Détails, Réglages
+// =====================================================================
+function ouvrirFeuille(titre, html) {
+  $('feuille-titre').textContent = titre;
+  $('feuille-contenu').innerHTML = html;
+  $('feuille-contenu').scrollTop = 0;
+  $('voile').hidden = false;
+}
+function fermerFeuille() { $('voile').hidden = true; }
+$('feuille-fermer').addEventListener('click', fermerFeuille);
+$('voile').addEventListener('click', e => { if (e.target === $('voile')) fermerFeuille(); });
+
+// --- Bilan de la partie ---
+function htmlBilan() {
+  if (!resultat) return `<p class="note">${progres ? echapper(progres.texte) : 'Analyse en préparation…'}</p>`;
+  const r = resultat.resume;
+  const joueur = camp => {
+    const j = camp === 'w' ? partie.blanc : partie.noir;
+    return `<div class="bilan-joueur"><div class="nom">${echapper(j.nom)} <span class="sous">(${echapper(j.elo)})</span></div>
+      <div class="boite-prec ${camp === 'w' ? 'b' : 'n'}">${nf1.format(r[camp].precision)}</div>
+      <div class="sous">Précision · Elo estimé ≈ ${r[camp].elo}</div></div>`;
+  };
+  const lignes = Object.entries(CLASSES).map(([k, def]) => {
+    const nw = r.w.compte[k], nb = r.b.compte[k];
+    return `<div class="ligne-classe">
+      <button data-classe="${k}" data-camp="w" ${nw ? '' : 'disabled'} style="color:${nw ? def.couleur : ''}">${nw}</button>
+      <span class="milieu">${iconeClasse(k, 22)}${def.nom}</span>
+      <button data-classe="${k}" data-camp="b" ${nb ? '' : 'disabled'} style="color:${nb ? def.couleur : ''}">${nb}</button></div>`;
+  }).join('');
+  let ouv = null;
+  for (let i = fens.length - 1; i >= 0 && !ouv; i--) ouv = ouverture(fens[i]);
+  return `<div class="bilan-joueurs">${joueur('w')}${joueur('b')}</div>
+    <div class="tableau-classes">${lignes}</div>
+    <p class="note">Touche un nombre pour aller aux coups de ce type.${ouv ? ` Ouverture : ${echapper(ouv.eco)} · ${echapper(ouv.nom)}.` : ''}
+    Profondeur ${resultat.profondeur}${resultat.robot ? ' · analysée d\'avance par le robot' : ''}. Elo estimé : approximatif.</p>`;
+}
+function ouvrirBilan() { ouvrirFeuille('Bilan de la partie', htmlBilan()); }
+
+// Clic sur un nombre du bilan → prochain coup de ce type pour ce joueur.
+function allerAuType(classe, camp) {
+  const plies = resultat.coups.map((c, i) => (c.classe === classe && c.couleur === camp ? i + 1 : null)).filter(x => x !== null);
+  if (!plies.length) return;
+  allerA(plies.find(x => x > ply) || plies[0]);
+}
+for (const zone of ['feuille-contenu', 'panneau-droit']) {
+  $(zone).addEventListener('click', e => {
+    const b = e.target.closest('.ligne-classe button');
+    if (!b || !resultat) return;
+    allerAuType(b.dataset.classe, b.dataset.camp);
+    fermerFeuille();
+  });
 }
 
-// Suite en notation française, sans commentaires (pour les lignes du moteur).
+// --- Détails d'un coup : suite commentée, pourquoi, lignes de Stockfish ---
 function suiteCourte(fen, pv, max) {
   const jeu = new Chess(fen);
   const morceaux = [];
@@ -607,106 +710,106 @@ function suiteCourte(fen, pv, max) {
     const [, trait, , , , num] = jeu.fen().split(' ');
     let m;
     try { m = jeu.move(versCoup(pv[i])); } catch (e) { break; }
-    if (trait === 'w') morceaux.push(num + '. ' + sanFr(m.san));
-    else morceaux.push((i === 0 ? num + '… ' : '') + sanFr(m.san));
+    morceaux.push((trait === 'w' ? num + '. ' : i === 0 ? num + '… ' : '') + sanFr(m.san));
   }
   return morceaux.join(' ');
 }
 
-function afficherVariante() {
-  const zone = $('variante');
-  if (!variante || !variante.coups.length) { zone.hidden = true; return; }
-  zone.hidden = false;
-  $('coups-variante').innerHTML = variante.coups.map(c => {
-    const def = c.classe ? CLASSES[c.classe] : null;
-    return `<span class="coup">${echapper(coupNumerote(c.fenAvant, c.uci))} ${def ? `<span class="s" style="color:${def.couleur}">${def.symbole}</span>` : '…'}</span>`;
-  }).join('');
-}
-
-// Résumé : précision, Elo estimé, nombre de coups par catégorie (cliquable).
-function afficherResume() {
-  const zone = $('resume');
-  if (!resultat) { zone.hidden = true; return; }
-  zone.hidden = false;
-  const colonne = couleur => {
-    const r = resultat.resume[couleur];
-    const nom = couleur === 'w' ? partie.blanc.nom : partie.noir.nom;
-    const lignes = Object.entries(CLASSES).map(([k, def]) => {
-      const n = r.compte[k];
-      return `<button class="compte" data-classe="${k}" data-couleur="${couleur}" ${n ? '' : 'disabled'}>
-        <span class="symbole" style="background:${def.couleur}">${def.symbole}</span>${def.nom}<span class="nb">${n}${n ? ' ›' : ''}</span></button>`;
-    }).join('');
-    return `<div><div class="sous">${couleur === 'w' ? '♙' : '♟'} ${echapper(nom)}</div>
-      <div class="precision">${nf1.format(r.precision)} %</div>
-      <div class="sous">précision · Elo estimé ≈ ${r.elo}</div>${lignes}</div>`;
-  };
-  zone.innerHTML = `<div class="duo">${colonne('w')}${colonne('b')}</div>
-    <p class="petit">Elo estimé : correspondance approximative avec la précision (pas de formule officielle). Profondeur ${resultat.profondeur}${resultat.robot ? ` · analysée à l'avance par le robot (${echapper(resultat.moteur || 'Stockfish 19')})` : ''}.</p>`;
-}
-
-// Clic sur « Gaffe : 2 › » → va au prochain coup de ce type (puis recommence).
-$('resume').addEventListener('click', e => {
-  const b = e.target.closest('button.compte');
-  if (!b || !resultat) return;
-  const indices = resultat.coups.map((c, i) => (c.classe === b.dataset.classe && c.couleur === b.dataset.couleur ? i + 1 : null)).filter(x => x !== null);
-  if (!indices.length) return;
-  const suivant = indices.find(x => x > ply) || indices[0];
-  allerA(suivant);
-  $('carte-coup').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-});
-
-function afficherListeCoups() {
-  const hist = jeuPgn.history({ verbose: true });
-  let html = '';
-  for (let i = 0; i < hist.length; i += 2) {
-    html += `<span class="num">${Math.floor(i / 2) + 1}.</span>` + [i, i + 1].map(j => {
-      if (j >= hist.length) return '<span></span>';
-      const c = resultat && resultat.coups[j];
-      const def = c ? CLASSES[c.classe] : null;
-      const courant = !variante && ply === j + 1 ? ' courant' : '';
-      return `<button class="coup${courant}" data-ply="${j + 1}">${echapper(sanFr(hist[j].san))}${def ? ` <span class="s" style="color:${def.couleur}">${def.symbole}</span>` : ''}</button>`;
-    }).join('');
+function ouvrirDetails(c) {
+  if (!c || !c.classe) return;
+  const def = CLASSES[c.classe];
+  const meilleur = c.lignesAvant && c.lignesAvant[0];
+  let h = `<div class="encadre"><p style="display:flex;gap:8px;align-items:center">${iconeClasse(c.classe, 24)}<b>${echapper(coupNumerote(c.fenAvant, c.uci))} — ${def.nom}</b></p>`;
+  const tags = decrireCoup(c.fenAvant, c.uci, c.precedent).tags;
+  if (tags.length) h += `<p>${echapper(tags.join(' · '))}</p>`;
+  if (c.classe !== 'theorie') h += `<p>Chances de gain : ${nf1.format(c.winMeilleur)} % avec le meilleur coup, ${nf1.format(c.winJoue)} % avec ce coup (perte ${nf1.format(c.perte)} %).</p>`;
+  h += `</div>`;
+  if (meilleur && meilleur.pv[0] !== c.uci) {
+    const d = decrireCoup(c.fenAvant, meilleur.pv[0], c.precedent);
+    h += `<p class="section">Meilleur coup</p><div class="encadre"><p><b>${echapper(coupNumerote(c.fenAvant, meilleur.pv[0]))}</b>${d.tags.length ? ' — ' + echapper(d.tags.join(', ')) : ''} (${texteScore(versBlanc(meilleur.score, c.fenAvant))})</p>
+      <p>${echapper(decrireSuite(c.fenAvant, meilleur.pv, 8, c.precedent))}</p></div>`;
+    if (MAUVAIS.includes(c.classe)) {
+      const p = pourquoiMauvais(c.fenAvant, c.uci, c.lignesApres);
+      if (p.length) h += `<p class="section">Pourquoi ce coup est moins bon</p><div class="encadre"><p>${echapper(p.join(' '))}</p></div>`;
+    }
   }
-  const zone = $('liste-coups');
-  zone.innerHTML = html;
-  const courant = zone.querySelector('.courant');
-  if (courant && zone.scrollHeight > zone.clientHeight) courant.scrollIntoView({ block: 'nearest' });
+  if (c.lignesAvant && c.lignesAvant.length) {
+    h += `<p class="section">Lignes de Stockfish (avant le coup)</p><div class="encadre">` + c.lignesAvant.map(l =>
+      `<div class="ligne-moteur"><b style="min-width:52px">${texteScore(versBlanc(l.score, c.fenAvant))}</b><span>${echapper(suiteCourte(c.fenAvant, l.pv, 10))}</span></div>`).join('') +
+      (c.joue && meilleur && meilleur.pv[0] !== c.uci ? `<div class="ligne-moteur"><b style="min-width:52px">${texteScore(versBlanc(c.joue.score, c.fenAvant))}</b><span>Coup joué : ${echapper(suiteCourte(c.fenAvant, c.joue.pv, 10))}</span></div>` : '') + `</div>`;
+  }
+  h += `<button class="vert large" style="margin:14px 0 0;width:100%" id="details-claude">Demander à Claude</button>`;
+  ouvrirFeuille('Détails du coup', h);
+  $('details-claude').addEventListener('click', () => demanderAClaude(c));
 }
-$('liste-coups').addEventListener('click', e => {
-  const b = e.target.closest('button[data-ply]');
-  if (b) allerA(+b.dataset.ply);
-});
+
+// --- Réglages ---
+const JEUX_PIECES = ['maestro', 'cardinal', 'cburnett', 'california'];
+function ouvrirReglages() {
+  const options = [14, 16, 18, 20, 22, 24].map(p => `<option ${p === reglages.profondeur ? 'selected' : ''}>${p}</option>`).join('');
+  ouvrirFeuille('Réglages', `
+    <div class="reglage"><span>Profondeur de Stockfish</span><select id="r-prof">${options}</select></div>
+    <div class="reglage"><span>Sons des pièces</span><input type="checkbox" id="r-sons" ${reglages.sons ? 'checked' : ''}></div>
+    <div class="reglage"><span>Analyse cloud Lichess</span><input type="checkbox" id="r-cloud" ${reglages.cloud ? 'checked' : ''}></div>
+    <div class="reglage"><span>Tables de finales (≤ 7 pièces)</span><input type="checkbox" id="r-tables" ${reglages.tables ? 'checked' : ''}></div>
+    <div class="reglage"><span>Pièces</span><span class="choix-pieces">${JEUX_PIECES.map(j => `<button data-jeu="${j}" class="${j === reglages.pieces ? 'actif' : ''}" aria-label="Pièces ${j}"></button>`).join('')}</span></div>
+    <p class="note">${self.crossOriginIsolated ? 'Moteur multi-cœur disponible.' : 'Moteur en mode 1 cœur (ouvre l\'appli directement, pas dans un aperçu).'}
+    Stockfish 19 (WebAssembly officiel). Pièces : lichess-org (licences libres).</p>
+    <button class="gris large" style="width:100%;margin:8px 0" id="r-effacer">Effacer les analyses gardées</button>`);
+  // Aperçu de chaque jeu de pièces : un cavalier blanc dessiné avec son propre fichier.
+  for (const b of document.querySelectorAll('.choix-pieces button')) {
+    fetch(`pieces/${b.dataset.jeu}.css`).then(r => r.text()).then(css => {
+      const m = css.match(/\.piece-wN\{background-image:url\('([^']+)'\)/);
+      if (m) b.style.backgroundImage = `url('${m[1]}')`;
+    });
+    b.addEventListener('click', () => {
+      reglages.pieces = b.dataset.jeu; sauverReglages();
+      $('css-pieces').href = `pieces/${reglages.pieces}.css`;
+      for (const x of document.querySelectorAll('.choix-pieces button')) x.classList.toggle('actif', x === b);
+    });
+  }
+  $('r-prof').addEventListener('change', () => { reglages.profondeur = +$('r-prof').value; sauverReglages(); });
+  $('r-sons').addEventListener('change', () => { reglages.sons = $('r-sons').checked; activerSons(reglages.sons); sauverReglages(); });
+  $('r-cloud').addEventListener('change', () => { reglages.cloud = $('r-cloud').checked; sauverReglages(); });
+  $('r-tables').addEventListener('change', () => { reglages.tables = $('r-tables').checked; sauverReglages(); });
+  $('r-effacer').addEventListener('click', async () => {
+    await effacerAvec('analyse:');
+    resumes = {}; await ecrire('resumes', resumes);
+    toast('Analyses effacées. Celles du robot reviendront au prochain lancement.');
+    afficherListe();
+  });
+}
+$('btn-reglages').addEventListener('click', ouvrirReglages);
 
 // =====================================================================
-// « Demander à Claude » : copie une question toute prête
+// 7. « DEMANDER À CLAUDE » ET DÉMARRAGE
 // =====================================================================
 function demanderAClaude(c) {
+  if (!c || !c.classe) return;
   const fen = c.fenAvant;
   const def = CLASSES[c.classe];
-  const lignes = (c.lignesAvant || []).map((l, i) =>
-    `${i + 1}) ${texteScore(versBlanc(l.score, fen))} : ${suiteCourte(fen, l.pv, 10)}`).join('\n');
+  const lignes = (c.lignesAvant || []).map((l, i) => `${i + 1}) ${texteScore(versBlanc(l.score, fen))} : ${suiteCourte(fen, l.pv, 10)}`).join('\n');
   const joue = c.joue ? `${texteScore(versBlanc(c.joue.score, fen))} : ${suiteCourte(fen, c.joue.pv, 10)}` : '';
-  const ouv = $('ouverture').textContent;
+  let ouv = null;
+  for (let i = Math.min(ply, fens.length - 1); i >= 0 && !ouv; i--) ouv = ouverture(fens[i]);
   const texte =
 `J'analyse une de mes parties d'échecs (partie terminée, jouée sur chess.com). Peux-tu m'expliquer ce coup simplement ?
 
-Partie : ${partie.blanc.nom} (${partie.blanc.elo}) avec les Blancs contre ${partie.noir.nom} (${partie.noir.elo}) avec les Noirs${ouv ? ', ouverture : ' + ouv : ''}.
+Partie : ${partie.blanc.nom} (${partie.blanc.elo}) avec les Blancs contre ${partie.noir.nom} (${partie.noir.elo}) avec les Noirs${ouv ? ', ouverture : ' + ouv.eco + ' ' + ouv.nom : ''}.
 Position avant le coup (FEN) : ${fen}
-Trait : ${nomCamp(fen)}
+Trait : ${fen.split(' ')[1] === 'w' ? 'Blancs' : 'Noirs'}
 Coup joué : ${coupNumerote(fen, c.uci)} — classé « ${def.nom} » (perte de ${nf1.format(c.perte)} % de chances de gain)
 
-Lignes de Stockfish 19 (profondeur ${reglages.profondeur}, scores du point de vue des Blancs) :
+Lignes de Stockfish 19 (scores du point de vue des Blancs) :
 ${lignes}
 Coup joué : ${joue}
 
 Explique-moi pourquoi ce coup est ${MAUVAIS.includes(c.classe) ? 'moins bon que celui de Stockfish' : 'bon (ou pas)'}, quelle idée il fallait voir, et comment repérer ce genre de situation à l'avenir.`;
-  copier(texte).then(ok => {
-    toast(ok ? 'Question copiée. <a href="https://claude.ai/new" target="_blank" rel="noopener">Ouvrir claude.ai</a> puis colle-la.'
-             : 'Copie impossible ici. Sélectionne le texte à la main.', 7000);
-  });
+  copier(texte).then(ok => toast(ok
+    ? 'Question copiée. <a href="https://claude.ai/new" target="_blank" rel="noopener">Ouvrir claude.ai</a> puis colle-la.'
+    : 'Copie impossible ici.', 7000));
 }
 
-// Copie dans le presse-papiers (avec une méthode de secours).
 async function copier(texte) {
   try { await navigator.clipboard.writeText(texte); return true; } catch (e) {}
   try {
@@ -717,33 +820,6 @@ async function copier(texte) {
   } catch (e) { return false; }
 }
 
-// =====================================================================
-// Réglages
-// =====================================================================
-$('btn-reglages').addEventListener('click', () => {
-  $('profondeur').value = String(reglages.profondeur);
-  $('opt-cloud').checked = reglages.cloud;
-  $('opt-tables').checked = reglages.tables;
-  $('moteur-etat').textContent = self.crossOriginIsolated
-    ? 'Multi-cœur disponible (page isolée).'
-    : 'Mode 1 cœur (la page n\'est pas isolée : plus lent).';
-  $('reglages').hidden = false;
-});
-$('fermer-reglages').addEventListener('click', () => { $('reglages').hidden = true; });
-$('reglages').addEventListener('click', e => { if (e.target === $('reglages')) $('reglages').hidden = true; });
-$('profondeur').addEventListener('change', () => { reglages.profondeur = +$('profondeur').value; sauverReglages(); });
-$('opt-cloud').addEventListener('change', () => { reglages.cloud = $('opt-cloud').checked; sauverReglages(); });
-$('opt-tables').addEventListener('change', () => { reglages.tables = $('opt-tables').checked; sauverReglages(); });
-$('effacer').addEventListener('click', async () => {
-  await effacerAvec('analyse:');
-  resumes = {}; await ecrire('resumes', resumes);
-  toast('Analyses effacées.');
-  afficherListe();
-});
-
-// =====================================================================
-// Démarrage
-// =====================================================================
 (async () => {
   await chargerOuvertures();
   resumes = (await lire('resumes')) || {};
@@ -752,17 +828,16 @@ $('effacer').addEventListener('click', async () => {
     pseudo = dernier;
     $('pseudo').value = dernier;
     toutesParties = await partiesEnMemoire(dernier);
-    if (toutesParties.length) $('etat-recup').textContent = `${toutesParties.length} parties en mémoire. « Récupérer » ajoute les nouvelles.`;
+    if (toutesParties.length) $('etat-recup').textContent = `${toutesParties.length} parties en mémoire · « Récupérer » ajoute les nouvelles.`;
     afficherListe();
     synchroniserRobot();
   }
-  moteur.demarrer().catch(e => console.warn('Stockfish', e)); // on le prépare en avance
+  moteur.demarrer().catch(e => console.warn('Stockfish', e));
 })();
 
-// Service worker : fonctionne hors ligne + permet le multi-cœur (voir sw.js).
+// Service worker : hors ligne + multi-cœur (voir sw.js).
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').then(() => {
-    // Première visite sans isolation : on recharge une fois pour l'activer.
     if (!self.crossOriginIsolated && !sessionStorage.getItem('recharge-coi')) {
       sessionStorage.setItem('recharge-coi', '1');
       navigator.serviceWorker.ready.then(() => location.reload());

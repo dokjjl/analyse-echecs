@@ -182,7 +182,14 @@ export function decrireCoup(fenAvant, uci, precedent = null) {
   const ligne = clouageOuEnfilade(jeu, m.to);
   if (ligne) tags.push(ligne);
 
-  return { san: m.san, fr: sanFr(m.san), tags };
+  return { san: m.san, fr: sanFr(m.san), tags: trierTags(tags) };
+}
+
+// Les informations les plus parlantes d'abord (mat, prise, fourchette…).
+const ORDRE_TAGS = ['échec et mat', 'fourchette', 'prend', 'reprend', 'offre', 'double attaque', 'cloue', 'enfilade', 'échec', 'promotion', 'menace', 'grand roque', 'petit roque'];
+function trierTags(tags) {
+  const rang = t => { const i = ORDRE_TAGS.findIndex(o => t.startsWith(o)); return i < 0 ? 99 : i; };
+  return [...tags].sort((a, b) => rang(a) - rang(b));
 }
 
 // Pièces adverses (hors roi) que "couleur" peut gagner : non défendues, attaquées par
@@ -291,7 +298,11 @@ export function pourquoiMauvais(fenAvant, uci, lignesApres) {
   const moi = avant.turn();
   // Pièces que ton coup vient de laisser en danger.
   const dangerAvant = new Set(piecesEnDanger(avant, moi).map(p => p.sq));
+  const joue = apres.history({ verbose: true }).at(-1);
+  const valeurPrise = joue && joue.captured ? VALEUR[joue.captured] : 0;
   for (const p of piecesEnDanger(apres, moi)) {
+    // Une pièce qui vient de prendre une pièce au moins aussi chère : c'est un échange, pas une erreur.
+    if (p.sq === joue.to && valeurPrise >= VALEUR[p.type]) continue;
     if (!dangerAvant.has(p.sq)) {
       const defendueEncore = apres.attackers(p.sq, moi).length > 0;
       const e = FEMININ[p.type] ? 'e' : '';
