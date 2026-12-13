@@ -1,0 +1,8 @@
+# En-têtes envoyés par Netlify (ou Cloudflare Pages) pour chaque fichier.
+# Ils « isolent » la page, ce qui permet à Stockfish d'utiliser plusieurs cœurs.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+/*.wasm
+  Content-Type: application/wasm

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Analyse d'échecs</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c1b19">
+<!-- Pour que l'appli s'ouvre en plein écran depuis l'écran d'accueil de l'iPhone -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Analyse">
+<link rel="apple-touch-icon" href="icone-180.png">
+<link rel="icon" href="icone-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<!-- Échiquier (chessground, celui de Lichess) -->
+<link rel="stylesheet" href="lib/chessground.base.css">
+<link rel="stylesheet" href="lib/chessground.brown.css">
+<link rel="stylesheet" href="lib/chessground.cburnett.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ================= ÉCRAN 1 : mes parties ================= -->
+<section id="accueil">
+  <header class="barre">
+    <h1>Analyse d'échecs</h1>
+    <button id="btn-reglages" class="icone" aria-label="Réglages">⚙︎</button>
+  </header>
+
+  <form id="form-pseudo" class="carte">
+    <label for="pseudo">Ton pseudo chess.com</label>
+    <div class="ligne">
+      <input id="pseudo" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex. hikaru" required>
+      <button class="principal" type="submit">Récupérer</button>
+    </div>
+    <p id="etat-recup" class="petit"></p>
+    <div id="barre-recup" class="progression" hidden><div></div></div>
+    <p id="etat-robot" class="petit"></p>
+  </form>
+
+  <div id="filtres" class="puces" hidden>
+    <button data-cadence="" class="actif">Toutes</button>
+    <button data-cadence="bullet">Bullet</button>
+    <button data-cadence="blitz">Blitz</button>
+    <button data-cadence="rapid">Rapide</button>
+    <button data-cadence="daily">Quotidienne</button>
+  </div>
+  <input id="recherche" class="recherche" placeholder="Chercher un adversaire…" hidden>
+  <p id="compte-parties" class="petit centre"></p>
+  <ul id="liste-parties"></ul>
+  <button id="plus" class="secondaire large" hidden>Afficher plus</button>
+</section>
+
+<!-- ================= ÉCRAN 2 : une partie ================= -->
+<section id="partie" hidden>
+  <header class="barre">
+    <button id="retour" class="icone" aria-label="Retour">‹</button>
+    <h1 id="titre-partie">Partie</h1>
+    <button id="tourner" class="icone" aria-label="Tourner l'échiquier">⇅</button>
+  </header>
+
+  <div class="mise-en-page">
+    <div class="colonne-plateau">
+      <div class="joueur" id="joueur-haut"></div>
+      <div class="zone-plateau">
+        <div id="barre-eval" class="barre-eval"><div id="eval-blanc"></div><span id="eval-texte"></span></div>
+        <div class="cadre-plateau"><div id="plateau"></div></div>
+      </div>
+      <div class="joueur" id="joueur-bas"></div>
+      <div class="navigation">
+        <button id="nav-debut" aria-label="Début">⏮</button>
+        <button id="nav-prec" aria-label="Coup précédent">◀</button>
+        <button id="nav-suiv" aria-label="Coup suivant">▶</button>
+        <button id="nav-fin" aria-label="Fin">⏭</button>
+      </div>
+      <p id="ouverture" class="ouverture"></p>
+    </div>
+
+    <div class="colonne-infos">
+      <div id="analyse-en-cours" class="carte" hidden>
+        <div class="ligne entre"><span id="texte-progres">Analyse…</span><button id="arreter" class="lien">Arrêter</button></div>
+        <div class="progression"><div id="barre-progres"></div></div>
+        <p id="info-moteur" class="petit"></p>
+      </div>
+      <button id="lancer-analyse" class="principal large" hidden>Analyser la partie</button>
+
+      <div id="variante" class="carte variante" hidden>
+        <div class="ligne entre"><strong>Tes coups à toi</strong><button id="quitter-variante" class="lien">Revenir à la partie</button></div>
+        <div id="coups-variante"></div>
+      </div>
+
+      <div id="carte-coup" class="carte"></div>
+      <div id="lignes-moteur" class="carte lignes" hidden></div>
+      <div id="resume" class="carte" hidden></div>
+      <div id="liste-coups" class="carte liste-coups"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Réglages ================= -->
+<div id="reglages" class="voile" hidden>
+  <div class="carte panneau">
+    <div class="ligne entre"><h2>Réglages</h2><button id="fermer-reglages" class="lien">Fermer</button></div>
+    <label>Profondeur de Stockfish
+      <select id="profondeur">
+        <option>14</option><option>16</option><option>18</option><option>20</option>
+        <option selected>22</option><option>24</option>
+      </select>
+    </label>
+    <label class="case"><input type="checkbox" id="opt-cloud" checked> Analyse cloud Lichess (positions connues)</label>
+    <label class="case"><input type="checkbox" id="opt-tables" checked> Tables de finales Lichess (≤ 7 pièces)</label>
+    <p id="moteur-etat" class="petit"></p>
+    <button id="effacer" class="secondaire large">Effacer les analyses gardées</button>
+    <p class="petit">Moteur : Stockfish 19 (version WebAssembly officielle, réseau « lite »). Ouvertures : lichess-org/chess-openings.</p>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

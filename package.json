@@ -1,0 +1,6 @@
+{
+  "name": "analyse-echecs",
+  "private": true,
+  "type": "module",
+  "description": "Analyse automatique de mes parties chess.com avec Stockfish 19"
+}

@@ -1,0 +1,39 @@
+ANALYSE D'ÉCHECS — mode d'emploi
+=================================
+
+Ce dossier EST l'appli. Il faut le mettre en ligne une fois (gratuit),
+puis l'ouvrir sur l'iPhone.
+
+1) Mettre en ligne (sur ton PC Windows, 5 minutes, une seule fois)
+   - Va sur https://app.netlify.com/drop et crée un compte gratuit
+     (sinon le site est supprimé au bout d'une heure).
+   - Glisse ce dossier entier (celui qui contient index.html) dans la zone.
+   - Netlify te donne une adresse du type https://quelque-chose.netlify.app
+
+2) Installer sur l'iPhone
+   - Ouvre cette adresse dans Safari.
+   - Bouton Partager (carré avec flèche) → « Sur l'écran d'accueil ».
+   - L'icône (cavalier sur fond vert) lance l'appli en plein écran.
+
+3) Utiliser
+   - Tape ton pseudo chess.com → « Récupérer ».
+   - Touche une partie : bilan rapide en quelques secondes, puis affinage à la
+     profondeur 22 (quelques minutes, l'écran se met à jour tout seul).
+     Si tu quittes, l'affinage reprend où il en était. Plus rapide : ⚙︎ → profondeur 18.
+   - Résumé cliquable, flèche verte = meilleur coup, déplace les pièces pour
+     tester tes propres coups.
+
+Mettre à jour l'appli : dans Netlify, onglet « Deploys », glisse à nouveau le dossier.
+
+Organisation des fichiers
+   index.html, style.css     écran et apparence
+   js/main.js                interface
+   js/chesscom.js            récupération des parties (API publique chess.com)
+   js/moteur.js              pilotage de Stockfish 19
+   js/sources.js             analyse cloud + tables de finales Lichess
+   js/analyse.js             formules, classement des coups, précision, Elo
+   js/commentaires.js        explications en français
+   js/stockage.js            mémoire (IndexedDB)
+   moteur/                   Stockfish 19 WebAssembly (GPL-3)
+   donnees/ouvertures.json   noms d'ouvertures (lichess-org/chess-openings)
+   sw.js, _headers           hors ligne + multi-cœur

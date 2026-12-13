@@ -1,0 +1,65 @@
+# =====================================================================
+# Robot d'analyse : GitHub le lance toutes les heures (et à la demande).
+# Il compile Stockfish 19 officiel une seule fois (puis le garde en cache),
+# analyse les nouvelles parties et enregistre les résultats dans analyses/.
+# =====================================================================
+name: Analyse automatique des parties
+
+on:
+  schedule:
+    - cron: '23 * * * *'   # toutes les heures, à la 23e minute
+  workflow_dispatch:        # bouton « Run workflow » pour le lancer à la main
+
+permissions:
+  contents: write           # pour enregistrer les analyses dans le dépôt
+
+concurrency:
+  group: analyse            # jamais deux robots en même temps
+  cancel-in-progress: false
+
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Stockfish 19 déjà compilé ?
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: stockfish-bin
+          key: stockfish-sf_19-x86-64-avx2
+
+      - name: Compiler Stockfish 19 officiel (une seule fois)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 -b sf_19 https://github.com/official-stockfish/Stockfish sf
+          cd sf/src
+          make -j4 build ARCH=x86-64-avx2
+          mkdir -p ../../stockfish-bin
+          cp stockfish ../../stockfish-bin/
+
+      - name: Analyser les nouvelles parties
+        env:
+          STOCKFISH: ./stockfish-bin/stockfish
+        run: node robot/analyser.mjs
+
+      - name: Enregistrer les analyses
+        run: |
+          git config user.name "robot-analyse"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add analyses
+          if git diff --cached --quiet; then
+            echo "Rien de nouveau."
+          else
+            git commit -m "Analyses mises à jour"
+            git pull --rebase
+            git push
+          fi
