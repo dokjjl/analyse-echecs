@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------
 // Organisation du fichier :
 //   1. Outils et réglages
-//   2. Écran « Mes parties » (récupération, liste, robot)
+//   2. Écran « Mes parties » (récupération, liste)
 //   3. Écran « Bilan d'une partie » (échiquier, navigation, tes coups)
 //   4. L'analyse (2 passes : rapide puis profondeur 22)
 //   5. Affichage (coach, joueurs, barre d'éval, graphe, bande des coups)
@@ -88,7 +88,6 @@ $('form-pseudo').addEventListener('submit', async e => {
   $('barre-recup').hidden = true;
   nbAffichees = 40;
   afficherListe();
-  synchroniserRobot();
 });
 
 for (const b of $('filtres').querySelectorAll('button')) {
@@ -149,59 +148,17 @@ $('liste-parties').addEventListener('click', e => {
   if (p) ouvrirPartie(p);
 });
 
-// ---------- Analyses préparées par le robot (GitHub, toutes les heures) ----------
-// Le robot analyse tes 50 dernières parties avec Stockfish 19 natif.
-// On garde : ces 50 analyses + les 20 plus récentes faites en direct.
-const URL_ROBOT = 'https://raw.githubusercontent.com/dokjjl/analyse-echecs/main/analyses/';
-const MAX_ANALYSES_DIRECTES = 20;
-const nomFichierRobot = id => String(id).replace(/[^a-zA-Z0-9-]/g, '_') + '.json';
-
-async function synchroniserRobot() {
-  let index;
-  try {
-    const r = await fetch(URL_ROBOT + 'index.json', { cache: 'no-store' });
-    if (!r.ok) return;
-    index = await r.json();
-  } catch (e) { return; }
-  if (!pseudo || String(index.pseudo).toLowerCase() !== pseudo) return;
-
-  let nouvelles = 0;
-  for (const e of index.parties) {
-    const locale = await lire('analyse:' + e.id);
-    if (locale && locale.profondeur >= e.profondeur) continue;
-    try {
-      const r = await fetch(URL_ROBOT + e.fichier, { cache: 'no-store' });
-      if (!r.ok) continue;
-      await ecrire('analyse:' + e.id, await r.json());
-      resumes[e.id] = { w: e.w, b: e.b };
-      nouvelles++;
-    } catch (err) {}
-  }
-  // Ménage pour limiter la place.
-  const duRobot = new Set(index.parties.map(e => e.id));
-  const directes = [];
+// ---------- Place occupée : on garde les 50 analyses les plus récentes ----------
+const MAX_ANALYSES = 50;
+async function faireLeMenage() {
+  const liste = [];
   for (const cle of await clesAvec('analyse:')) {
-    const id = cle.slice('analyse:'.length);
-    if (duRobot.has(id)) continue;
     const a = await lire(cle);
-    if (!a || a.robot) { await supprimer(cle); delete resumes[id]; }
-    else directes.push({ cle, id, date: a.date || 0 });
+    liste.push({ cle, id: cle.slice('analyse:'.length), date: (a && a.date) || 0 });
   }
-  directes.sort((x, y) => y.date - x.date);
-  for (const d of directes.slice(MAX_ANALYSES_DIRECTES)) { await supprimer(d.cle); delete resumes[d.id]; }
+  liste.sort((x, y) => y.date - x.date);
+  for (const d of liste.slice(MAX_ANALYSES)) { await supprimer(d.cle); delete resumes[d.id]; }
   await ecrire('resumes', resumes);
-
-  const heure = index.maj ? new Date(index.maj).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
-  $('etat-robot').textContent = `Robot : ${index.parties.length} parties analysées d'avance (màj ${heure})` +
-    (nouvelles ? ` · ${nouvelles} nouvelle${nouvelles > 1 ? 's' : ''}` : '');
-  if (!$('accueil').hidden) afficherListe();
-}
-
-async function analyseDuRobot(id) {
-  try {
-    const r = await fetch(URL_ROBOT + nomFichierRobot(id), { cache: 'no-store' });
-    return r.ok ? await r.json() : null;
-  } catch (e) { return null; }
 }
 
 // =====================================================================
@@ -237,10 +194,6 @@ async function ouvrirPartie(p) {
   resultat = null;
   rafraichir();
   resultat = await lire('analyse:' + p.id);
-  if (!resultat || resultat.profondeur < reglages.profondeur) {
-    const r = await analyseDuRobot(p.id);
-    if (r && (!resultat || r.profondeur > resultat.profondeur)) { resultat = r; await sauverAnalyse(p, r); }
-  }
   rafraichir();
   // Pas d'analyse, ou analyse moins profonde que le réglage (et reprenable) : on lance.
   if (!resultat || (resultat.brut && resultat.profondeur < reglages.profondeur)) lancerAnalyse();
@@ -683,7 +636,7 @@ function htmlBilan() {
   return `<div class="bilan-joueurs">${joueur('w')}${joueur('b')}</div>
     <div class="tableau-classes">${lignes}</div>
     <p class="note">Touche un nombre pour aller aux coups de ce type.${ouv ? ` Ouverture : ${echapper(ouv.eco)} · ${echapper(ouv.nom)}.` : ''}
-    Profondeur ${resultat.profondeur}${resultat.robot ? ' · analysée d\'avance par le robot' : ''}. Elo estimé : approximatif.</p>`;
+    Profondeur ${resultat.profondeur}. Elo estimé : approximatif.</p>`;
 }
 function ouvrirBilan() { ouvrirFeuille('Bilan de la partie', htmlBilan()); }
 
@@ -775,7 +728,7 @@ function ouvrirReglages() {
   $('r-effacer').addEventListener('click', async () => {
     await effacerAvec('analyse:');
     resumes = {}; await ecrire('resumes', resumes);
-    toast('Analyses effacées. Celles du robot reviendront au prochain lancement.');
+    toast('Analyses effacées.');
     afficherListe();
   });
 }
@@ -830,7 +783,7 @@ async function copier(texte) {
     toutesParties = await partiesEnMemoire(dernier);
     if (toutesParties.length) $('etat-recup').textContent = `${toutesParties.length} parties en mémoire · « Récupérer » ajoute les nouvelles.`;
     afficherListe();
-    synchroniserRobot();
+    faireLeMenage();
   }
   moteur.demarrer().catch(e => console.warn('Stockfish', e));
 })();
