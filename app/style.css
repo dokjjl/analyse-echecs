@@ -221,3 +221,12 @@ cg-board square.current-premove { background-color: rgba(20, 30, 85, 0.5); }
 .cg-wrap coords coord:nth-child(even) { color: var(--case-foncee); }
 .cg-wrap coords.files.black coord:nth-child(odd), .cg-wrap coords.ranks.black coord:nth-child(odd) { color: var(--case-foncee); }
 .cg-wrap coords.files.black coord:nth-child(even), .cg-wrap coords.ranks.black coord:nth-child(even) { color: var(--case-claire); }
+
+/* Lignes de Stockfish cliquables dans « Détails » */
+.ligne-cliquable { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid #1f1e1c; padding: 8px 0; font-size: 14px; line-height: 1.45; }
+.ligne-cliquable:first-child { border-top: 0; }
+.ligne-cliquable:active { background: var(--carte2); }
+.ligne-cliquable > span:not(.voir) { flex: 1; }
+.ligne-cliquable .eval-ligne { min-width: 52px; flex: none; }
+.ligne-cliquable .sous { color: var(--doux); font-size: 13px; }
+.ligne-cliquable .voir { flex: none; color: var(--vert); font-weight: 800; font-size: 13px; }
