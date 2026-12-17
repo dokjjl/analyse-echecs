@@ -24,6 +24,8 @@ import { jouerSon, sonDuCoup, activerSons, sonsMemeEnSilencieux } from './sons.j
 
 const $ = id => document.getElementById(id);
 const moteur = new Moteur();
+window.__moteur = moteur; // pour les tests
+moteur.surRedemarrage = () => toast('Stockfish s\'était bloqué : relancé automatiquement.', 3000);
 
 // =====================================================================
 // 1. OUTILS ET RÉGLAGES
@@ -365,6 +367,21 @@ async function lancerAnalyse() {
   rafraichir();
   try { verrouEcran = await navigator.wakeLock.request('screen'); } catch (e) {}
   const p = partie;
+  // Si plus rien n'avance pendant 90 s (écran visible), on relance l'analyse tout
+  // seul, exactement comme si tu revenais à la liste et rouvrais la partie.
+  dernierProgres = Date.now();
+  clearInterval(lancerAnalyse.garde);
+  lancerAnalyse.garde = setInterval(() => {
+    if (numero !== numeroAnalyse) { clearInterval(lancerAnalyse.garde); return; }
+    if (document.hidden) { dernierProgres = Date.now(); return; }
+    if (Date.now() - dernierProgres > 90000) {
+      clearInterval(lancerAnalyse.garde);
+      console.warn('Analyse bloquée : relance automatique');
+      arreterAnalyse();
+      moteur.redemarrer('analyse bloquée');
+      lancerAnalyse();
+    }
+  }, 5000);
   try {
     await moteur.demarrer();
     const cible = reglages.profondeur;
@@ -398,6 +415,7 @@ async function lancerAnalyse() {
       await sauverAnalyse(p, fin);
     }
     progres = null;
+    clearInterval(lancerAnalyse.garde);
     rafraichir();
   } catch (e) {
     if (numero === numeroAnalyse) {
@@ -410,9 +428,11 @@ async function lancerAnalyse() {
   }
 }
 
+let dernierProgres = Date.now();
 function suiviProgres(libelle) {
   const debut = performance.now();
   return (fait, total) => {
+    dernierProgres = Date.now();
     const s = (performance.now() - debut) / 1000;
     const reste = fait > 2 ? Math.round(s / fait * (total - fait)) : null;
     progres = { texte: `${libelle} : ${fait}/${total}` + (reste ? ` · ≈ ${reste < 60 ? reste + ' s' : Math.round(reste / 60) + ' min'}` : ''), pct: 100 * fait / total };
@@ -424,6 +444,7 @@ function suiviProgres(libelle) {
 }
 
 function arreterAnalyse() {
+  clearInterval(lancerAnalyse.garde);
   analyseAnnulee = true;
   numeroAnalyse++;
   moteur.toutArreter();

@@ -3,16 +3,22 @@
 // ---------------------------------------------------------------------
 // Stockfish tourne dans un "Web Worker" (un fil d'exécution à part, pour
 // ne pas figer l'écran). On lui parle avec le protocole UCI, en texte :
-//   position fen <...>          → on lui donne la position
-//   go depth 22                 → il cherche jusqu'à la profondeur 22
+//   position fen <...>           → on lui donne la position
+//   go depth 22                  → il cherche jusqu'à la profondeur 22
 //   go depth 22 searchmoves e2e4 → il n'étudie QUE le coup e2e4
 // Il répond par des lignes "info depth ... score cp 35 ... pv e2e4 e7e5"
 // puis "bestmove e2e4".
 //
-// Plusieurs cœurs : possible seulement si la page est "isolée"
-// (en-têtes COOP/COEP, voir _headers et sw.js). Sinon on retombe sur la
-// version 1 cœur, plus lente mais qui marche partout.
+// ANTI-BLOCAGE : sur iPhone, le moteur peut parfois se figer (écran mis en
+// veille, mémoire, bug du multi-cœur…). Un « chien de garde » surveille :
+//   - s'il ne dit plus rien pendant 20 s, on lui demande d'arrêter (stop) ;
+//   - s'il ne répond toujours pas, on le redémarre et on reprend la
+//     recherche en cours, comme si tu relançais l'analyse à la main ;
+//   - après deux pannes en multi-cœur, on passe en mode 1 cœur (plus sûr).
 // =====================================================================
+
+const SILENCE_MAX = 20000;   // ms sans aucune réponse avant de réagir
+const DELAI_DEMARRAGE = 15000;
 
 export class Moteur {
   constructor() {
@@ -22,38 +28,75 @@ export class Moteur {
     this.ecouteurs = [];     // fonctions qui attendent un mot précis (uciok, readyok)
     this.threads = 1;
     this.multiCoeur = false;
+    this.pannes = 0;         // nombre de redémarrages forcés
+    // Après 2 pannes en multi-cœur, on reste en 1 cœur (souvenir gardé).
+    try { this.uncoeurForce = localStorage.getItem('moteur-1-coeur') === '1'; } catch (e) { this.uncoeurForce = false; }
+    // Quand l'appli revient au premier plan, on laisse au moteur le temps de se réveiller.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.derniereActivite = Date.now(); });
+    // Le chien de garde passe toutes les 2 secondes.
+    setInterval(() => this.surveiller(), 2000);
   }
 
-  // Lance Stockfish et le règle. À appeler une seule fois.
-  async demarrer() {
-    if (this.pret) return this.pret;
-    this.pret = (async () => {
-      this.multiCoeur = self.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined';
-      const fichier = this.multiCoeur ? 'moteur/stockfish-19-lite.js' : 'moteur/stockfish-19-lite-single.js';
-      this.worker = new Worker(fichier);
-      this.worker.onmessage = e => this.recevoir(String(e.data));
-      this.envoyer('uci');
-      await this.attendreMot('uciok');
-      // On laisse 1 cœur libre pour que l'écran reste fluide.
-      const coeurs = navigator.hardwareConcurrency || 2;
-      this.threads = this.multiCoeur ? Math.max(1, Math.min(8, coeurs - 1)) : 1;
-      this.envoyer('setoption name Threads value ' + this.threads);
-      this.envoyer('setoption name Hash value 128'); // 128 Mo de mémoire de calcul
-      this.envoyer('isready');
-      await this.attendreMot('readyok');
-    })();
+  // Lance Stockfish et le règle (une seule fois, sauf redémarrage).
+  demarrer() {
+    if (!this.pret) this.pret = this.lancerWorker();
     return this.pret;
   }
 
-  envoyer(cmd) { this.worker.postMessage(cmd); }
+  async lancerWorker() {
+    const peutMulti = self.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined' && !this.uncoeurForce;
+    try {
+      await this.creer(peutMulti);
+    } catch (e) {
+      // Le multi-cœur n'a pas démarré : on réessaie en 1 cœur.
+      if (!peutMulti) throw e;
+      console.warn('Stockfish multi-cœur indisponible, passage en 1 cœur :', e.message);
+      this.detruire();
+      await this.creer(false);
+    }
+  }
 
-  // Attend que Stockfish écrive une ligne qui commence par "mot".
-  attendreMot(mot) {
-    return new Promise(ok => this.ecouteurs.push({ mot, ok }));
+  async creer(multi) {
+    this.multiCoeur = multi;
+    const fichier = multi ? 'moteur/stockfish-19-lite.js' : 'moteur/stockfish-19-lite-single.js';
+    this.worker = new Worker(fichier);
+    this.worker.onmessage = e => this.recevoir(String(e.data));
+    this.worker.onerror = e => { console.warn('Stockfish a planté :', e.message || e); this.redemarrer('erreur'); };
+    this.derniereActivite = Date.now();
+    this.envoyer('uci');
+    await this.attendreMot('uciok', DELAI_DEMARRAGE);
+    const coeurs = navigator.hardwareConcurrency || 2;
+    this.threads = multi ? Math.max(1, Math.min(8, coeurs - 1)) : 1; // 1 cœur laissé à l'écran
+    this.envoyer('setoption name Threads value ' + this.threads);
+    this.envoyer('setoption name Hash value ' + (multi ? 64 : 32));
+    this.envoyer('isready');
+    await this.attendreMot('readyok', DELAI_DEMARRAGE);
+  }
+
+  detruire() {
+    try { if (this.worker) this.worker.terminate(); } catch (e) {}
+    this.worker = null;
+    for (const e of this.ecouteurs) e.ko(new Error('moteur redémarré'));
+    this.ecouteurs = [];
+  }
+
+  envoyer(cmd) { if (this.worker) this.worker.postMessage(cmd); }
+
+  // Attend que Stockfish écrive une ligne qui commence par "mot" (avec une limite de temps).
+  attendreMot(mot, delai) {
+    return new Promise((ok, ko) => {
+      const e = { mot, ok, ko };
+      this.ecouteurs.push(e);
+      setTimeout(() => {
+        const i = this.ecouteurs.indexOf(e);
+        if (i >= 0) { this.ecouteurs.splice(i, 1); ko(new Error('Stockfish ne répond pas')); }
+      }, delai);
+    });
   }
 
   // Chaque ligne envoyée par Stockfish arrive ici.
   recevoir(ligne) {
+    this.derniereActivite = Date.now();
     for (const e of [...this.ecouteurs]) {
       if (ligne.startsWith(e.mot)) {
         this.ecouteurs.splice(this.ecouteurs.indexOf(e), 1);
@@ -71,6 +114,7 @@ export class Moteur {
       }
     } else if (ligne.startsWith('bestmove')) {
       this.enCours = null;
+      this.pannes = 0;
       r.ok({ lignes: r.lignes.filter(Boolean), meilleur: ligne.split(' ')[1] });
       this.suivante();
     }
@@ -89,11 +133,14 @@ export class Moteur {
   // Lance la recherche suivante de la file d'attente.
   async suivante() {
     if (this.enCours || this.file.length === 0) return;
-    await this.demarrer();
+    try { await this.demarrer(); } catch (e) { this.echecDemarrage(e); return; }
     if (this.enCours || this.file.length === 0) return;
     const r = this.file.shift();
     this.enCours = r;
+    r.stopEnvoye = false;
+    r.lignes = [];
     const o = r.options;
+    this.derniereActivite = Date.now();
     this.envoyer('setoption name MultiPV value ' + (o.multipv || 1));
     this.envoyer('position fen ' + r.fen);
     let go = 'go depth ' + (o.profondeur || 22);
@@ -101,16 +148,57 @@ export class Moteur {
     this.envoyer(go);
   }
 
+  // Le moteur ne démarre pas du tout : on prévient toutes les demandes.
+  echecDemarrage(e) {
+    this.pret = null;
+    for (const r of this.file) r.ko(e);
+    this.file = [];
+  }
+
+  // Le chien de garde.
+  surveiller() {
+    const r = this.enCours;
+    if (!r || document.hidden) return;
+    const silence = Date.now() - this.derniereActivite;
+    if (silence > SILENCE_MAX && !r.stopEnvoye) {
+      // 1re étape : on demande gentiment d'arrêter (il rend alors son meilleur coup).
+      console.warn('Stockfish silencieux depuis', Math.round(silence / 1000), 's : stop');
+      r.stopEnvoye = true;
+      this.derniereActivite = Date.now() - SILENCE_MAX + 5000; // 5 s pour répondre
+      this.envoyer('stop');
+    } else if (silence > SILENCE_MAX && r.stopEnvoye) {
+      // 2e étape : toujours rien → redémarrage complet.
+      this.redemarrer('bloqué');
+    }
+  }
+
+  // Redémarre Stockfish et reprend la recherche interrompue.
+  redemarrer(raison) {
+    const r = this.enCours;
+    this.enCours = null;
+    this.pannes++;
+    console.warn('Redémarrage de Stockfish (' + raison + '), panne n°' + this.pannes);
+    if (this.multiCoeur && this.pannes >= 2) {
+      this.uncoeurForce = true;
+      try { localStorage.setItem('moteur-1-coeur', '1'); } catch (e) {}
+    }
+    this.detruire();
+    this.pret = null;
+    if (r && !r.annulee) this.file.unshift(r); // la recherche coupée repasse en premier
+    if (this.surRedemarrage) this.surRedemarrage(raison);
+    this.suivante();
+  }
+
   // Nouvelle partie : on vide la mémoire de calcul de Stockfish.
   nouvellePartie() {
-    if (this.worker) { this.envoyer('ucinewgame'); }
+    if (this.worker && !this.enCours) this.envoyer('ucinewgame');
   }
 
   // Annule tout ce qui attend et arrête la recherche en cours.
   toutArreter() {
     for (const r of this.file) r.ko(new Error('annulé'));
     this.file = [];
-    if (this.enCours) this.envoyer('stop');
+    if (this.enCours) { this.enCours.stopEnvoye = true; this.enCours.annulee = true; this.envoyer('stop'); }
   }
 }
 
