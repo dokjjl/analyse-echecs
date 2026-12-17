@@ -11,13 +11,14 @@
 //
 // ANTI-BLOCAGE : sur iPhone, le moteur peut parfois se figer (écran mis en
 // veille, mémoire, bug du multi-cœur…). Un « chien de garde » surveille :
-//   - s'il ne dit plus rien pendant 20 s, on lui demande d'arrêter (stop) ;
+//   - s'il ne dit plus rien pendant 10 s, ou si une recherche dure anormalement
+//     longtemps, on lui demande d'arrêter (stop) ;
 //   - s'il ne répond toujours pas, on le redémarre et on reprend la
 //     recherche en cours, comme si tu relançais l'analyse à la main ;
 //   - après deux pannes en multi-cœur, on passe en mode 1 cœur (plus sûr).
 // =====================================================================
 
-const SILENCE_MAX = 20000;   // ms sans aucune réponse avant de réagir
+const SILENCE_MAX = 10000;   // ms sans aucune réponse avant de réagir
 const DELAI_DEMARRAGE = 15000;
 
 export class Moteur {
@@ -139,6 +140,7 @@ export class Moteur {
     this.enCours = r;
     r.stopEnvoye = false;
     r.lignes = [];
+    r.debut = Date.now();
     const o = r.options;
     this.derniereActivite = Date.now();
     this.envoyer('setoption name MultiPV value ' + (o.multipv || 1));
@@ -160,11 +162,22 @@ export class Moteur {
     const r = this.enCours;
     if (!r || document.hidden) return;
     const silence = Date.now() - this.derniereActivite;
+    // Durée maximale d'une recherche : 10 s en analyse rapide, 60 s sinon.
+    // (Normalement c'est moins d'1 s et de quelques secondes.) Au-delà, on arrête :
+    // Stockfish rend le meilleur coup trouvé jusque-là et l'analyse continue.
+    const limite = (r.options.profondeur || 22) <= 14 ? 10000 : 60000;
+    if (!r.stopEnvoye && Date.now() - r.debut > limite) {
+      console.warn('Recherche trop longue : stop');
+      r.stopEnvoye = true;
+      this.derniereActivite = Date.now();
+      this.envoyer('stop');
+      return;
+    }
     if (silence > SILENCE_MAX && !r.stopEnvoye) {
       // 1re étape : on demande gentiment d'arrêter (il rend alors son meilleur coup).
       console.warn('Stockfish silencieux depuis', Math.round(silence / 1000), 's : stop');
       r.stopEnvoye = true;
-      this.derniereActivite = Date.now() - SILENCE_MAX + 5000; // 5 s pour répondre
+      this.derniereActivite = Date.now() - SILENCE_MAX + 4000; // 4 s pour répondre
       this.envoyer('stop');
     } else if (silence > SILENCE_MAX && r.stopEnvoye) {
       // 2e étape : toujours rien → redémarrage complet.

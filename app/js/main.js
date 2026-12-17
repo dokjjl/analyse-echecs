@@ -367,14 +367,14 @@ async function lancerAnalyse() {
   rafraichir();
   try { verrouEcran = await navigator.wakeLock.request('screen'); } catch (e) {}
   const p = partie;
-  // Si plus rien n'avance pendant 90 s (écran visible), on relance l'analyse tout
+  // Si plus rien n'avance pendant 60 s (écran visible), on relance l'analyse tout
   // seul, exactement comme si tu revenais à la liste et rouvrais la partie.
   dernierProgres = Date.now();
   clearInterval(lancerAnalyse.garde);
   lancerAnalyse.garde = setInterval(() => {
     if (numero !== numeroAnalyse) { clearInterval(lancerAnalyse.garde); return; }
     if (document.hidden) { dernierProgres = Date.now(); return; }
-    if (Date.now() - dernierProgres > 90000) {
+    if (Date.now() - dernierProgres > 60000) {
       clearInterval(lancerAnalyse.garde);
       console.warn('Analyse bloquée : relance automatique');
       arreterAnalyse();
