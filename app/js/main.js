@@ -13,6 +13,7 @@
 //   9. Comptes et sauvegarde en ligne
 //  10. Rubrique « Coups brillants »
 //  11. Amis et classement
+//  12. Entraînement : hub, ouvertures (étude et bot)
 // =====================================================================
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
@@ -31,10 +32,14 @@ import { extraireGaffes, fusionner, aRevoir, noterTentative, trier } from './gaf
 import { extraireBrillants, expliquerBrillant, pieceOfferte } from './brillants.js';
 import { bilanPartie, calculerStats, valeursClassement } from './stats.js';
 import { publierJoueur, lireJoueur, monCodeAmi, trouverParCode } from './compte.js';
+import { chargerRepertoire, nomFr, ouverturesPour, ouvertureNo, lignesDe, commencePar, suitesTheoriques,
+         nomPosition, feuillesAvec, lignePrincipale } from './repertoire.js';
 
 const $ = id => document.getElementById(id);
 const moteur = new Moteur();
 window.__moteur = moteur; // pour les tests
+// (pour les tests automatiques de l'entraînement aux ouvertures)
+window.__ouv = { etat: () => ouv, jouer: (o, d) => coupOuverture(o, d) };
 moteur.surRedemarrage = () => toast('Stockfish s\'était bloqué : relancé automatiquement.', 3000);
 
 // =====================================================================
@@ -104,19 +109,22 @@ let ongletAvantProfil = 'accueil';
 function montrerOnglet(nom) {
   if (nom === 'profil' && ongletActuel !== 'profil') ongletAvantProfil = ongletActuel;
   ongletActuel = nom;
-  for (const b of document.querySelectorAll('.onglets-bas button')) b.classList.toggle('actif', b.dataset.onglet === nom);
-  for (const v of ['accueil', 'parties', 'gaffes', 'brillants', 'amis', 'profil']) $('vue-' + v).hidden = v !== nom;
+  const onglet = nom === 'gaffes' ? 'entrainement' : nom; // « Mes gaffes » fait partie de l'entraînement
+  for (const b of document.querySelectorAll('.onglets-bas button')) b.classList.toggle('actif', b.dataset.onglet === onglet);
+  for (const v of ['accueil', 'parties', 'gaffes', 'entrainement', 'brillants', 'amis', 'profil']) $('vue-' + v).hidden = v !== nom;
   window.scrollTo(0, 0);
   if (nom === 'accueil') afficherMenu();
   if (nom === 'parties') afficherListe();
   if (nom === 'gaffes') afficherGaffes();
   if (nom === 'brillants') afficherBrillants();
+  if (nom === 'entrainement') afficherEntrainement();
   if (nom === 'amis') afficherAmis();
   if (nom === 'profil') afficherProfil();
 }
 for (const b of document.querySelectorAll('.onglets-bas button')) b.addEventListener('click', () => montrerOnglet(b.dataset.onglet));
 for (const b of document.querySelectorAll('.bouton-profil')) b.addEventListener('click', () => montrerOnglet('profil'));
 $('retour-profil').addEventListener('click', () => montrerOnglet(ongletAvantProfil));
+for (const b of document.querySelectorAll('.retour-entrainement')) b.addEventListener('click', () => montrerOnglet('entrainement'));
 
 // --- Changer de joueur chess.com ---
 async function choisirPseudo(nouveau) {
@@ -352,6 +360,7 @@ async function ouvrirPartie(p) {
 $('retour').addEventListener('click', () => {
   if (entrainement) { quitterEntrainement(); return; }
   if (brillantOuvert) { quitterBrillant(); return; }
+  if (ouv) { quitterOuverture(); return; }
   arreterAnalyse();
   // Retour à l'onglet d'où l'on venait (menu, parties…), mis à jour.
   montrerEcran('appli');
@@ -360,11 +369,12 @@ $('retour').addEventListener('click', () => {
 $('tourner').addEventListener('click', () => { orientation = orientation === 'white' ? 'black' : 'white'; rafraichir(); });
 
 // ---------- Navigation ----------
-$('nav-debut').addEventListener('click', () => (apercu ? allerDansLigne(0) : allerA(0)));
-$('nav-prec').addEventListener('click', () => (apercu ? allerDansLigne(apercu.pos - 1) : variante ? reculerVariante() : allerA(ply - 1)));
-$('nav-suiv').addEventListener('click', () => (apercu ? allerDansLigne(apercu.pos + 1, true) : allerA(ply + 1, true)));
-$('nav-fin').addEventListener('click', () => (apercu ? allerDansLigne(apercu.coups.length) : allerA(fens.length - 1)));
-$('btn-bilan').addEventListener('click', ouvrirBilan);
+// (En étude d'ouverture, ces boutons parcourent la variante : voir section 12.)
+$('nav-debut').addEventListener('click', () => (ouv ? naviguerEtude('debut') : apercu ? allerDansLigne(0) : allerA(0)));
+$('nav-prec').addEventListener('click', () => (ouv ? naviguerEtude('prec') : apercu ? allerDansLigne(apercu.pos - 1) : variante ? reculerVariante() : allerA(ply - 1)));
+$('nav-suiv').addEventListener('click', () => (ouv ? naviguerEtude('suiv') : apercu ? allerDansLigne(apercu.pos + 1, true) : allerA(ply + 1, true)));
+$('nav-fin').addEventListener('click', () => (ouv ? naviguerEtude('fin') : apercu ? allerDansLigne(apercu.coups.length) : allerA(fens.length - 1)));
+$('btn-bilan').addEventListener('click', () => (ouv ? ouvrirListeVariantes() : ouvrirBilan()));
 document.addEventListener('keydown', e => {
   if ($('partie').hidden || e.target.tagName === 'INPUT' || !$('voile').hidden) return;
   if (e.key === 'ArrowLeft') $('nav-prec').click();
@@ -405,6 +415,7 @@ function creerEchiquier() {
         red:      { key: 'r', color: '#D2442F', opacity: 0.8, lineWidth: 13 },
         blue:     { key: 'b', color: '#D9822B', opacity: 0.85, lineWidth: 13 }, // lignes de Stockfish : ambre
         yellow:   { key: 'y', color: '#E3A21A', opacity: 0.8, lineWidth: 13 },
+        theorie:  { key: 'th', color: '#43699E', opacity: 0.45, lineWidth: 10 }, // autres coups de théorie
       },
     },
   });
@@ -430,7 +441,7 @@ function ajusterTaille() {
   let taille = Math.min(largeur, dispo - COACH_MIN, 720);
   taille = Math.max(200, Math.floor(taille / 8) * 8);
   // En entraînement, le coach a moins à dire : on le garde plus compact.
-  const coach = Math.max(COACH_MIN - 20, Math.min(entrainement ? 150 : COACH_MAX, dispo - taille));
+  const coach = Math.max(COACH_MIN - 20, Math.min(entrainement || ouv ? 150 : COACH_MAX, dispo - taille));
   appliquerTailles(taille, coach);
   // Vérification : si ça dépasse encore (marges imprévues), on réduit l'échiquier d'autant.
   const p = $('partie');
@@ -496,6 +507,7 @@ function coupsLegaux(fen) {
 
 // ---------- Tu joues un coup sur l'échiquier ----------
 async function quandJeJoue(orig, dest) {
+  if (ouv) { coupOuverture(orig, dest); return; }
   if (entrainement && !apercu) { if (entrainement.etat === 'attente') essaiEntrainement(orig, dest); return; }
   const fenAvant = fenActuelle();
   if (apercu) { ply = apercu.retour.ply; variante = { base: ply, coups: [] }; apercu = null; }
@@ -673,6 +685,7 @@ function rafraichir() {
   if (!partie || !cg || $('partie').hidden) return;
   // Recalcule les tailles juste après l'affichage (le contenu peut changer de hauteur).
   if (!rafraichir.ajustement) rafraichir.ajustement = requestAnimationFrame(() => { rafraichir.ajustement = 0; ajusterTaille(); });
+  if (ouv) { rafraichirOuverture(); return; }
   if (apercu) { rafraichirLigne(); return; }
   if (entrainement) { rafraichirEntrainement(); return; }
   const fen = fenActuelle();
@@ -1214,6 +1227,10 @@ async function afficherGaffes() {
 // --- L'entraînement (réutilise l'écran de partie) ---
 function modeEntrainement(oui) {
   $('btn-bilan').style.visibility = '';   // (caché seulement pour un coup brillant)
+  $('btn-bilan').querySelector('span').textContent = 'Bilan';
+  ouv = null;                             // (on quitte l'entraînement aux ouvertures)
+  $('barre-eval').style.visibility = '';
+  $('ent-reessayer').querySelector('span').textContent = 'Réessayer';
   $('barre-entrainement').hidden = !oui;
   $('barre-partie').hidden = oui;
   $('graphe').hidden = oui;
@@ -1365,14 +1382,16 @@ async function essaiEntrainement(orig, dest) {
   rafraichir();
 }
 
-$('ent-indice').addEventListener('click', () => { if (entrainement) { entrainement.indice = true; rafraichir(); } });
+$('ent-indice').addEventListener('click', () => { if (ouv) { boutonBot('indice'); return; } if (entrainement) { entrainement.indice = true; rafraichir(); } });
 $('ent-reessayer').addEventListener('click', () => {
+  if (ouv) { boutonBot('recommencer'); return; }
   if (!entrainement) return;
   Object.assign(entrainement, { essai: null, etat: 'attente' });
   apercu = null;
   rafraichir();
 });
 $('ent-solution').addEventListener('click', async () => {
+  if (ouv) { boutonBot('solution'); return; }
   const e = entrainement;
   if (!e) return;
   const g = e.gaffe;
@@ -1381,6 +1400,7 @@ $('ent-solution').addEventListener('click', async () => {
   voirLigne(g.fen, g.lignes[0].pv, 'Solution', versBlanc(g.lignes[0].score, g.fen));
 });
 $('ent-suivante').addEventListener('click', () => {
+  if (ouv) { boutonBot('nouvelle'); return; }
   const e = entrainement;
   if (!e) return;
   apercu = null;
@@ -1740,6 +1760,488 @@ function rendreAmis() {
     await majProfil({ amis: c.amis.filter(u => u !== b.dataset.retirer) });
     afficherAmis();
   });
+}
+
+// =====================================================================
+// 12. ENTRAÎNEMENT : hub, puis entraînement aux ouvertures
+// ---------------------------------------------------------------------
+// Parcours : Entraînement → Ouvertures → Blancs ou Noirs → une ouverture →
+//   - « Étudier les variantes » : on parcourt chaque variante coup par coup
+//     (▶ avance ; à la fin d'une variante, ▶ passe à la suivante, depuis
+//     l'endroit où elles se séparent) ;
+//   - « S'entraîner contre le bot » : le bot joue une variante au hasard,
+//     tu dois répondre avec les coups de la théorie. À la fin : « Bravo ! ».
+// Les variantes validées sont gardées dans le téléphone (« ouv-valides »).
+// =====================================================================
+let ouv = null;              // étude ou bot en cours (ou null)
+let ecranEnt = { ecran: 'hub', couleur: 'w', idx: null, recherche: '' };
+let valides = null;          // { coups de la variante : date de validation }
+const ouvertureIdx = d => d.idx;
+
+async function chargerValides() { if (!valides) valides = (await lire('ouv-valides')) || {}; return valides; }
+const nbValidees = idx => lignesDe(idx).feuilles.filter(l => valides[l.cle]).length;
+
+// Les coups « 1.e4 c5 2.Cf3 » en français, numérotés.
+function coupsNumerotes(san, max = 99) {
+  return san.slice(0, max).map((c, i) => (i % 2 === 0 ? `${i / 2 + 1}.` : '') + sanFr(c)).join(' ') + (san.length > max ? ' …' : '');
+}
+const SVG_RETOUR = '<svg viewBox="0 0 24 24" width="24" height="24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SVG_LIVRE = '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 5c3-1.3 5.7-1.3 8 .6v14c-2.3-1.9-5-1.9-8-.6zM20 5c-3-1.3-5.7-1.3-8 .6v14c2.3-1.9 5-1.9 8-.6z" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linejoin="round"/></svg>';
+
+// Petit échiquier figé (aperçu d'une ouverture), dessiné avec les pièces choisies dans les réglages.
+function htmlMiniPlateau(fen, couleur) {
+  const rangees = fen.split(' ')[0].split('/');
+  let cases = [];
+  rangees.forEach((r, i) => {
+    let c = 0;
+    for (const ch of r) {
+      if (/\d/.test(ch)) { for (let k = 0; k < +ch; k++) cases.push({ i, c: c++, p: null }); }
+      else cases.push({ i, c: c++, p: (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase() });
+    }
+  });
+  if (couleur === 'b') cases = cases.reverse();
+  return `<div class="mini-plateau" aria-hidden="true">${cases.map(x =>
+    `<div class="${(x.i + x.c) % 2 ? 'f' : 'c'}">${x.p ? `<span class="piece-${x.p}"></span>` : ''}</div>`).join('')}</div>`;
+}
+
+// --- L'onglet Entraînement : en-tête + contenu selon l'écran ---
+async function afficherEntrainement() {
+  const e = ecranEnt, z = $('contenu-entrainement'), tete = $('entete-entrainement');
+  await chargerValides();
+  if (e.ecran === 'hub') {
+    tete.className = 'entete-vue';
+    tete.innerHTML = `<h1>Entraînement</h1><button class="avatar-rond bouton-profil" aria-label="Mon profil">${echapper((nomAffiche()[0] || '?').toUpperCase())}</button>`;
+    tete.querySelector('.bouton-profil').addEventListener('click', () => montrerOnglet('profil'));
+    const gs = await toutesGaffes();
+    const nbRevoir = gs.filter(aRevoir).length;
+    const nbVal = Object.keys(valides).length;
+    z.innerHTML = `
+      <button class="carte carte-hub" data-aller="ouvertures"><span class="icone-hub">${SVG_LIVRE}</span>
+        <div><div class="grand">Ouvertures</div><div class="petit">121 ouvertures, 3 865 variantes${nbVal ? ` · ${nbVal} validée${nbVal > 1 ? 's' : ''}` : ''}</div></div>${SVG_FLECHE}</button>
+      <button class="carte carte-hub" data-aller="gaffes"><span class="icone-hub">${iconeClasse('gaffe', 30)}</span>
+        <div><div class="grand">Rejouer mes gaffes</div><div class="petit">${gs.length ? `${nbRevoir} à revoir · ${gs.length} au total` : 'Tes gaffes analysées, à rejouer'}</div></div>${SVG_FLECHE}</button>
+      <div class="carte carte-bientot"><div class="grand">Bientôt</div><div class="petit">D'autres entraînements arrivent : finales, tactiques…</div></div>`;
+    z.onclick = ev => {
+      const b = ev.target.closest('[data-aller]');
+      if (!b) return;
+      if (b.dataset.aller === 'gaffes') montrerOnglet('gaffes');
+      else { ecranEnt = { ...ecranEnt, ecran: 'ouvertures' }; afficherEntrainement(); }
+    };
+    return;
+  }
+  // En-tête avec retour
+  tete.className = 'entete-vue entete-retour';
+  const titre = e.ecran === 'ouvertures' ? 'Ouvertures' : '';
+  tete.innerHTML = `<button class="bouton-icone" id="ent-retour" aria-label="Retour">${SVG_RETOUR}</button><h1>${titre}</h1>`;
+  $('ent-retour').addEventListener('click', () => {
+    ecranEnt = { ...ecranEnt, ecran: e.ecran === 'ouverture' ? 'ouvertures' : 'hub' };
+    afficherEntrainement();
+    window.scrollTo(0, 0);
+  });
+  if (!z.dataset.charge) z.innerHTML = '<p class="info">Chargement des ouvertures…</p>';
+  await chargerRepertoire();
+  z.dataset.charge = '1';
+  if (e.ecran === 'ouvertures') afficherListeOuvertures();
+  else afficherFicheOuverture();
+}
+
+// --- Liste des ouvertures (Blancs / Noirs, recherche) ---
+function afficherListeOuvertures() {
+  const e = ecranEnt, z = $('contenu-entrainement');
+  const { miennes, adverses } = ouverturesPour(e.couleur);
+  const q = e.recherche.trim().toLowerCase();
+  const filtre = o => !q || o.nom.toLowerCase().includes(q) || o.nomEn.toLowerCase().includes(q) || o.eco.toLowerCase().includes(q);
+  const ligne = o => {
+    const tot = lignesDe(o.idx).feuilles.length, v = nbValidees(o.idx);
+    return `<li><button class="ligne-ouverture" data-idx="${o.idx}">
+      <span class="milieu"><b>${echapper(o.nom)}</b><small>${o.nom !== o.nomEn ? echapper(o.nomEn) + ' · ' : ''}${echapper(o.eco)} · ${tot} variante${tot > 1 ? 's' : ''}</small></span>
+      ${v ? `<span class="badge-valide">${v}/${tot}</span>` : ''}${SVG_FLECHE}</button></li>`;
+  };
+  const m = miennes.filter(filtre), a = adverses.filter(filtre);
+  z.innerHTML = `
+    <div class="segments segments-couleur" role="tablist">
+      <button data-couleur="w" class="${e.couleur === 'w' ? 'actif' : ''}"><i class="pion-b"></i>Avec les Blancs</button>
+      <button data-couleur="b" class="${e.couleur === 'b' ? 'actif' : ''}"><i class="pion-n"></i>Avec les Noirs</button>
+    </div>
+    <input id="recherche-ouv" class="champ champ-large" placeholder="Chercher une ouverture (nom, code ECO…)" value="${echapper(e.recherche)}" aria-label="Chercher une ouverture">
+    ${m.length ? `<p class="section-titre">${e.couleur === 'w' ? 'Ouvertures des Blancs' : 'Défenses des Noirs'}</p><ul class="liste-carte">${m.map(ligne).join('')}</ul>` : ''}
+    ${a.length ? `<p class="section-titre">${e.couleur === 'w' ? 'Face aux défenses des Noirs' : 'Face aux ouvertures des Blancs'}</p><ul class="liste-carte">${a.map(ligne).join('')}</ul>` : ''}
+    ${!m.length && !a.length ? '<p class="info">Aucune ouverture ne correspond.</p>' : ''}
+    <p class="note centre" style="margin:0 24px 24px">Base libre de Lichess (3 865 variantes nommées). Noms des variantes en anglais, comme dans la plupart des livres.</p>`;
+  for (const b of z.querySelectorAll('[data-couleur]')) b.addEventListener('click', () => { ecranEnt.couleur = b.dataset.couleur; afficherListeOuvertures(); });
+  $('recherche-ouv').addEventListener('input', ev => {
+    ecranEnt.recherche = ev.target.value;
+    const pos = ev.target.selectionStart;
+    afficherListeOuvertures();
+    const champ = $('recherche-ouv'); champ.focus(); champ.setSelectionRange(pos, pos);
+  });
+  z.onclick = ev => {
+    const b = ev.target.closest('.ligne-ouverture');
+    if (!b) return;
+    ecranEnt = { ...ecranEnt, ecran: 'ouverture', idx: +b.dataset.idx };
+    afficherEntrainement();
+    window.scrollTo(0, 0);
+  };
+}
+
+// --- Fiche d'une ouverture : aperçu, progression, étude, bot, liste des variantes ---
+function afficherFicheOuverture() {
+  const e = ecranEnt, z = $('contenu-entrainement');
+  const o = ouvertureNo(e.idx), d = lignesDe(e.idx);
+  const princ = lignePrincipale(e.idx);
+  const jeu = new Chess();
+  for (const c of princ.san) jeu.move(c);
+  const tot = d.feuilles.length, v = nbValidees(e.idx);
+  $('entete-entrainement').querySelector('h1').textContent = o.nom;
+  z.innerHTML = `
+    <div class="carte fiche-ouverture">
+      ${htmlMiniPlateau(jeu.fen(), e.couleur)}
+      <div class="fiche-texte">
+        <div class="petit">${echapper(o.nomEn)} · ${echapper(o.eco)}</div>
+        <div class="fiche-coups">${echapper(coupsNumerotes(princ.san))}</div>
+        <div class="petit">Tu joues avec les <b>${e.couleur === 'w' ? 'Blancs' : 'Noirs'}</b></div>
+      </div>
+    </div>
+    <div class="carte">
+      <div class="carte-titre" style="margin-bottom:8px"><span>Variantes validées</span><span>${v} / ${tot}</span></div>
+      <div class="progression" style="margin:0 0 14px"><div style="width:${tot ? 100 * v / tot : 0}%"></div></div>
+      <div class="boutons-fiche">
+        <button class="principal" id="fiche-bot">S'entraîner contre le bot</button>
+        <button class="secondaire" id="fiche-etude">Étudier les variantes coup par coup</button>
+      </div>
+    </div>
+    <p class="section-titre">Les ${tot} variante${tot > 1 ? 's' : ''}</p>
+    <ul class="liste-carte" id="liste-variantes">${d.feuilles.map((l, k) => `<li><button class="ligne-variante" data-k="${k}">
+      <span class="milieu"><b>${echapper(nomFr(l.nom))}</b><small>${echapper(coupsNumerotes(l.san, 12))}</small></span>
+      ${valides[l.cle] ? '<span class="coche" aria-label="Validée">✓</span>' : ''}</button></li>`).join('')}</ul>`;
+  $('fiche-bot').addEventListener('click', () => lancerBot(e.idx, e.couleur));
+  $('fiche-etude').addEventListener('click', () => lancerEtude(e.idx, e.couleur, 0));
+  $('liste-variantes').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-k]');
+    if (b) lancerEtude(e.idx, e.couleur, +b.dataset.k);
+  });
+}
+
+// --- L'écran d'échiquier en mode ouverture ---
+function preparerEcranOuverture(titre) {
+  const o = ouv;
+  partie = { id: 'ouverture', blanc: { nom: 'Blancs', elo: '' }, noir: { nom: 'Noirs', elo: '' } };
+  historique = []; fens = [new Chess().fen()]; resultat = null; ply = 0; variante = null; apercu = null; progres = null; brillantOuvert = null;
+  orientation = o.couleur === 'w' ? 'white' : 'black';
+  montrerEcran('partie');
+  $('titre-partie').textContent = titre;
+  $('graphe').hidden = true;
+  $('barre-eval').style.visibility = 'hidden'; // pas d'évaluation : on apprend la théorie
+  $('btn-bilan').querySelector('span').textContent = 'Variantes';
+  if (!cg) creerEchiquier();
+  rafraichir();
+  ajusterTaille();
+}
+
+// Rejoue des coups (uci) depuis le début ; renvoie { jeu, dernier }.
+function rejouer(coups) {
+  const jeu = new Chess();
+  let dernier = null;
+  for (const u of coups) dernier = jeu.move(versCoup(u));
+  return { jeu, dernier };
+}
+const coupsAffiches = () => (ouv.type === 'etude' ? ouv.d.feuilles[ouv.k].uci.slice(0, ouv.pos) : ouv.coups);
+
+function rafraichirOuverture() {
+  const o = ouv;
+  const coups = coupsAffiches();
+  const { jeu, dernier } = rejouer(coups);
+  const fen = jeu.fen();
+  const trait = jeu.turn() === 'w' ? 'white' : 'black';
+  const maCouleur = o.couleur === 'w' ? 'white' : 'black';
+  const aMoi = o.type === 'etude' || (!o.fini && !o.botReflechit && trait === maCouleur);
+  cg.set({
+    fen, orientation, turnColor: trait, check: jeu.inCheck(),
+    lastMove: dernier ? [dernier.from, dernier.to] : undefined,
+    movable: aMoi ? { color: o.type === 'etude' ? trait : maCouleur, dests: coupsLegaux(fen) } : { color: undefined, dests: new Map() },
+  });
+  // Joueurs
+  const nomMoi = nomAffiche() || 'Toi';
+  const carte = c => `<span class="avatar ${c === 'w' ? 'b' : 'n'}">${c === 'w' ? 'B' : 'N'}</span><span class="nom">${
+    o.type === 'bot' ? (c === o.couleur ? echapper(nomMoi) : 'Bot (théorie)') : (c === 'w' ? 'Blancs' : 'Noirs')}</span>`;
+  $('joueur-haut').innerHTML = carte(o.couleur === 'w' ? 'b' : 'w');
+  $('joueur-bas').innerHTML = carte(o.couleur);
+  const nom = nomPosition(o.d, coups);
+  if (o.type === 'etude') rafraichirEtude(coups, nom); else rafraichirBot(coups, nom, aMoi);
+}
+
+// ---------- Mode ÉTUDE ----------
+function lancerEtude(idx, couleur, k = 0) {
+  arreterAnalyse();
+  modeEntrainement(false);
+  ouv = { type: 'etude', idx, couleur, d: lignesDe(idx), k, pos: 0 };
+  preparerEcranOuverture('Étude · ' + ouvertureNo(idx).nom);
+}
+
+function rafraichirEtude(coups, nom) {
+  const o = ouv, L = o.d.feuilles[o.k], N = o.d.feuilles.length;
+  const suites = suitesTheoriques(o.d, coups);
+  const prochain = L.uci[o.pos];
+  // Flèches : le coup de la variante (vert), les autres coups de théorie (bleu pâle).
+  cg.setAutoShapes(suites.map(s => ({ orig: s.uci.slice(0, 2), dest: s.uci.slice(2, 4), brush: s.uci === prochain ? 'green' : 'theorie' })));
+  const fin = o.pos >= L.uci.length;
+  const autres = suites.filter(s => s.uci !== prochain);
+  let texte;
+  if (fin) texte = o.k + 1 < N ? `Fin de la variante. ▶ passe à la suivante (${o.k + 2}/${N}).` : 'Fin de la dernière variante : tu as tout vu !';
+  else if (autres.length) texte = `Ici, la théorie connaît aussi : ${autres.slice(0, 4).map(s => `<button class="lien-coup" data-coup="${s.uci}">${echapper(sanFr(s.san))}</button>${s.nom ? ` <span class="sous">(${echapper(nomCourt(s.nom))})</span>` : ''}`).join(', ')}${autres.length > 4 ? ` et ${autres.length - 4} autre${autres.length - 4 > 1 ? 's' : ''}` : ''}.`;
+  else texte = `Coup suivant : <b>${echapper(sanFr(L.san[o.pos]))}</b> (seul coup de théorie ici).`;
+  $('coach').classList.remove('reussi', 'rate');
+  $('coach').innerHTML =
+    `<div class="coach-tete"><span class="coach-titre">${echapper(nom ? nomFr(nom) : ouvertureNo(o.idx).nom)}</span><span class="puce-eval">${o.k + 1}/${N}</span></div>` +
+    `<div class="coach-ligne">Variante : <b>${echapper(nomCourt(L.nom))}</b> · coup ${o.pos}/${L.uci.length}</div>` +
+    `<div class="coach-texte">${texte}</div>` +
+    `<div class="coach-actions">${fin && o.k + 1 < N ? '<button class="vert" data-action="etude-suivante">Variante suivante ▶</button>' : ''}<button class="gris" data-action="etude-bot">M'entraîner sur cette variante</button></div>`;
+  // Bande : les coups de la variante (touche un coup pour y aller)
+  const z = $('bande-coups');
+  z.innerHTML = L.san.map((c, i) => (i % 2 === 0 ? `<span class="num">${i / 2 + 1}.</span>` : '') +
+    `<button class="coup${i === o.pos - 1 ? ' courant' : ''}${i >= o.pos ? ' a-venir' : ''}" data-etude="${i + 1}">${echapper(sanFr(c))}</button>`).join('');
+  const cur = z.querySelector('.courant');
+  z.scrollLeft = cur ? cur.offsetLeft - z.clientWidth / 2 + cur.clientWidth / 2 : 0;
+}
+// Nom court : la variante sans la famille (« Najdorf Variation »), sinon le nom de famille en français.
+const nomCourt = nom => (nom.includes(': ') ? nom.split(': ').slice(1).join(': ') : nomFr(nom));
+
+function naviguerEtude(sens) {
+  const o = ouv;
+  if (o.type !== 'etude') return;
+  const L = o.d.feuilles[o.k];
+  if (sens === 'debut') o.pos = 0;
+  else if (sens === 'prec') o.pos = Math.max(0, o.pos - 1);
+  else if (sens === 'fin') o.pos = L.uci.length;
+  else if (sens === 'suiv') {
+    if (o.pos < L.uci.length) {
+      const { jeu } = rejouer(L.uci.slice(0, o.pos));
+      sonDuCoup(jeu.move(versCoup(L.uci[o.pos])));
+      o.pos++;
+    } else if (o.k + 1 < o.d.feuilles.length) return variantesuivante();
+  }
+  rafraichir();
+}
+// Variante suivante : on reprend là où elle se sépare de la précédente.
+function variantesuivante() {
+  const o = ouv, avant = o.d.feuilles[o.k];
+  o.k++;
+  const L = o.d.feuilles[o.k];
+  let commun = 0;
+  while (commun < L.uci.length && avant.uci[commun] === L.uci[commun]) commun++;
+  o.pos = Math.min(commun, L.uci.length);
+  toast(`Variante ${o.k + 1}/${o.d.feuilles.length} : ${nomCourt(L.nom)}`, 2500);
+  rafraichir();
+}
+// Choisir un coup dans l'étude (sur l'échiquier ou dans le texte du coach).
+function coupEtude(uci) {
+  const o = ouv, coups = [...coupsAffiches(), uci];
+  const L = o.d.feuilles[o.k];
+  if (commencePar(L, coups)) o.pos = coups.length;
+  else {
+    const k = o.d.feuilles.findIndex(l => commencePar(l, coups));
+    if (k < 0) { toast('Ce coup n\'est pas dans la théorie de cette ouverture.'); rafraichir(); return; }
+    o.k = k; o.pos = coups.length;
+  }
+  const { jeu } = rejouer(coups.slice(0, -1));
+  sonDuCoup(jeu.move(versCoup(uci)));
+  rafraichir();
+}
+
+function ouvrirListeVariantes() {
+  const o = ouv;
+  ouvrirFeuille(`Variantes · ${ouvertureNo(o.idx).nom}`, `<div class="encadre">${o.d.feuilles.map((l, k) =>
+    `<button class="ligne-cliquable" data-variante="${k}"><span><b>${k + 1}. ${echapper(nomFr(l.nom))}</b>${valides[l.cle] ? ' <span class="coche">✓</span>' : ''}<br>
+     <span class="sous">${echapper(coupsNumerotes(l.san, 14))}</span></span><span class="voir">${o.type === 'etude' ? 'Voir' : 'Jouer'} ▶</span></button>`).join('')}</div>`);
+}
+$('feuille-contenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-variante]');
+  if (!b || !ouv) return;
+  const k = +b.dataset.variante;
+  fermerFeuille();
+  if (ouv.type === 'etude') { ouv.k = k; ouv.pos = 0; rafraichir(); }
+  else lancerBot(ouv.idx, ouv.couleur, ouv.d.feuilles[k]);
+});
+
+// ---------- Mode BOT ----------
+function choisirCible(d, coups) {
+  let possibles = feuillesAvec(d, coups);
+  // Tant qu'on est au début, on préfère l'ordre de coups principal de l'ouverture
+  // (ex. 1.d4 d5 2.c4 pour le Gambit dame, plutôt qu'une transposition par 1.Cf3).
+  const racine = lignePrincipale(ouvertureIdx(d)).uci;
+  if (coups.length < racine.length) {
+    const principales = possibles.filter(l => racine.every((u, i) => l.uci[i] === u));
+    if (principales.length) possibles = principales;
+  }
+  const nouvelles = possibles.filter(l => !valides[l.cle]); // d'abord celles pas encore validées
+  const choix = nouvelles.length ? nouvelles : possibles;
+  return choix[Math.floor(Math.random() * choix.length)];
+}
+
+async function lancerBot(idx, couleur, cible = null) {
+  await chargerValides();
+  arreterAnalyse();
+  modeEntrainement(true);
+  $('bravo').hidden = true;
+  const d = lignesDe(idx);
+  ouv = { type: 'bot', idx, couleur, d, coups: [], erreurs: 0, aide: false, indice: false, solution: false, fini: false,
+          message: '', essaisIci: 0, botReflechit: false, cible: cible || choisirCible(d, []) };
+  $('ent-reessayer').querySelector('span').textContent = 'Recommencer';
+  $('ent-suivante').textContent = 'Nouvelle';
+  preparerEcranOuverture('Contre le bot · ' + ouvertureNo(idx).nom);
+  // Le bot joue d'abord si tu as les Noirs.
+  if (couleur === 'b') botJoue();
+}
+
+function botJoue() {
+  const o = ouv;
+  o.botReflechit = true;
+  rafraichir();
+  setTimeout(() => {
+    if (ouv !== o) return; // on a quitté entre-temps
+    const u = o.cible.uci[o.coups.length];
+    const { jeu } = rejouer(o.coups);
+    sonDuCoup(jeu.move(versCoup(u)));
+    o.coups.push(u);
+    o.botReflechit = false;
+    o.essaisIci = 0; o.indice = false; o.solution = false;
+    if (o.coups.length >= o.cible.uci.length) finirBot(); else rafraichir();
+  }, 600);
+}
+
+function coupBot(uci, m) {
+  const o = ouv;
+  const nouveaux = [...o.coups, uci];
+  const possibles = feuillesAvec(o.d, nouveaux);
+  if (!possibles.length) {
+    // Pas un coup de théorie : on le refuse (la pièce revient) et on compte l'erreur.
+    o.erreurs++; o.essaisIci++;
+    if (o.essaisIci >= 2) o.indice = true;
+    o.message = o.essaisIci >= 2 ? 'Ce n\'est toujours pas la théorie. Indice : la pièce à jouer est entourée en vert.'
+      : 'Ce coup n\'est pas dans la théorie de cette ouverture. Réessaie.';
+    rafraichir();
+    return;
+  }
+  sonDuCoup(m);
+  o.coups = nouveaux;
+  o.message = '';
+  o.essaisIci = 0; o.indice = false; o.solution = false;
+  // Un autre coup de théorie que celui prévu : très bien, le bot suit cette nouvelle variante.
+  if (!commencePar(o.cible, nouveaux)) { o.cible = choisirCible(o.d, nouveaux); o.message = 'Bien : c\'est aussi de la théorie. Le bot s\'adapte.'; }
+  if (o.coups.length >= o.cible.uci.length) finirBot(); else botJoue();
+}
+
+function rafraichirBot(coups, nom, aMoi) {
+  const o = ouv;
+  const attendu = o.cible.uci[coups.length];
+  const formesBot = [];
+  if (aMoi && attendu && o.solution) formesBot.push({ orig: attendu.slice(0, 2), dest: attendu.slice(2, 4), brush: 'green' });
+  else if (aMoi && attendu && o.indice) formesBot.push({ orig: attendu.slice(0, 2), brush: 'green' });
+  cg.setAutoShapes(formesBot);
+  let ligne;
+  if (o.fini) ligne = 'Variante terminée.';
+  else if (o.botReflechit) ligne = 'Le bot joue…';
+  else ligne = '<b>À toi de jouer</b> : le coup de la théorie.';
+  const texte = o.message || (o.solution ? `Solution : <b>${echapper(sanFr(o.cible.san[coups.length]))}</b> (la variante ne sera pas validée cette fois).`
+    : `Coup ${Math.floor(coups.length / 2) + 1} · ${o.erreurs} erreur${o.erreurs > 1 ? 's' : ''}`);
+  const z = $('coach');
+  z.classList.toggle('rate', !!o.message && !o.message.startsWith('Bien'));
+  z.classList.toggle('reussi', o.fini && !o.aide);
+  z.innerHTML =
+    `<div class="coach-tete">${SVG_LIVRE}<span class="coach-titre">${echapper(nom ? nomFr(nom) : 'Position de départ')}</span></div>` +
+    `<div class="coach-ligne">${ligne}</div><div class="coach-texte">${texte}</div>` +
+    `<div class="coach-progres"><div style="width:${100 * coups.length / o.cible.uci.length}%"></div></div>`;
+  // Bande : les coups joués
+  const b = $('bande-coups');
+  b.innerHTML = coups.length ? coupsNumerotes(o.cible.san.slice(0, coups.length)).split(' ').map(t =>
+    /^\d+\.$/.test(t) ? `<span class="num">${t}</span>` : `<span class="coup">${echapper(t)}</span>`).join('') : '<span class="num">Les coups joués s\'afficheront ici.</span>';
+  b.scrollLeft = b.scrollWidth;
+  $('ent-indice').disabled = !aMoi || o.fini || o.indice || o.solution;
+  $('ent-solution').disabled = !aMoi || o.fini || o.solution;
+  $('ent-reessayer').disabled = false;
+}
+
+function boutonBot(action) {
+  const o = ouv;
+  if (o.type !== 'bot') return;
+  if (action === 'indice') { o.indice = true; o.message = 'Indice : la pièce à jouer est entourée en vert.'; rafraichir(); }
+  else if (action === 'solution') { o.solution = true; o.aide = true; o.message = ''; rafraichir(); }
+  else if (action === 'recommencer') lancerBot(o.idx, o.couleur, o.cible);
+  else if (action === 'nouvelle') lancerBot(o.idx, o.couleur);
+}
+
+async function finirBot() {
+  const o = ouv;
+  o.fini = true;
+  if (!o.aide) {
+    valides[o.cible.cle] = Date.now();
+    await ecrire('ouv-valides', valides);
+  }
+  rafraichir();
+  setTimeout(() => jouerSon('fin'), 150);
+  // L'écran « Bravo »
+  const nom = nomFr(o.cible.nom);
+  $('contenu-bravo').innerHTML = o.aide ? `
+      <div class="bravo-icone neutre">${SVG_LIVRE}</div>
+      <h2>Variante terminée</h2>
+      <p class="bravo-nom">${echapper(nom)}</p>
+      <p class="petit">Tu as regardé la solution : rejoue-la sans aide pour la valider.</p>
+      <button class="principal" data-bravo="rejouer">Rejouer cette variante</button>
+      <button class="secondaire" data-bravo="nouvelle">Nouvelle variante</button>
+      <button class="lien" data-bravo="quitter">Retour à l'ouverture</button>` : `
+      <div class="bravo-icone">${iconeClasse('brillant', 64)}</div>
+      <h2>Bravo !</h2>
+      <p>Tu as validé la variante</p>
+      <p class="bravo-nom">${echapper(nom)}</p>
+      <p class="petit">${echapper(coupsNumerotes(o.cible.san, 16))}</p>
+      <p class="petit">${o.erreurs ? `${o.erreurs} erreur${o.erreurs > 1 ? 's' : ''} en chemin` : 'Sans aucune erreur !'} · ${nbValidees(o.idx)}/${o.d.feuilles.length} variantes validées</p>
+      <button class="principal" data-bravo="nouvelle">Nouvelle variante</button>
+      <button class="secondaire" data-bravo="etudier">Revoir cette variante</button>
+      <button class="lien" data-bravo="quitter">Retour à l'ouverture</button>`;
+  $('bravo').hidden = false;
+}
+$('contenu-bravo').addEventListener('click', e => {
+  const b = e.target.closest('[data-bravo]');
+  if (!b || !ouv) return;
+  const o = ouv, a = b.dataset.bravo;
+  $('bravo').hidden = true;
+  if (a === 'nouvelle') lancerBot(o.idx, o.couleur);
+  else if (a === 'rejouer') lancerBot(o.idx, o.couleur, o.cible);
+  else if (a === 'etudier') lancerEtude(o.idx, o.couleur, o.d.feuilles.indexOf(o.cible));
+  else quitterOuverture();
+});
+
+// --- Coups joués sur l'échiquier, boutons du coach ---
+function coupOuverture(orig, dest) {
+  const { jeu } = rejouer(coupsAffiches());
+  const p = jeu.get(orig);
+  const m = jeu.move({ from: orig, to: dest, promotion: p && p.type === 'p' && (dest[1] === '8' || dest[1] === '1') ? 'q' : undefined });
+  const uci = uciDe(m);
+  if (ouv.type === 'etude') coupEtude(uci);
+  else if (!ouv.fini && !ouv.botReflechit) coupBot(uci, m);
+  else rafraichir();
+}
+$('coach').addEventListener('click', e => {
+  if (!ouv) return;
+  const lien = e.target.closest('[data-coup]');
+  if (lien) { coupEtude(lien.dataset.coup); return; }
+  const b = e.target.closest('button[data-action]');
+  if (!b) return;
+  if (b.dataset.action === 'etude-suivante') variantesuivante();
+  if (b.dataset.action === 'etude-bot') lancerBot(ouv.idx, ouv.couleur, ouv.d.feuilles[ouv.k]);
+});
+$('bande-coups').addEventListener('click', e => {
+  const b = e.target.closest('[data-etude]');
+  if (b && ouv && ouv.type === 'etude') { ouv.pos = +b.dataset.etude; rafraichir(); }
+});
+
+function quitterOuverture() {
+  const idx = ouv.idx, couleur = ouv.couleur;
+  $('bravo').hidden = true;
+  modeEntrainement(false);
+  montrerEcran('appli');
+  ecranEnt = { ...ecranEnt, ecran: 'ouverture', idx, couleur };
+  montrerOnglet('entrainement');
 }
 
 // =====================================================================

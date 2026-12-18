@@ -64,3 +64,29 @@ NOUVELLE PRÉSENTATION (décembre 2026) — « Brume bleue »
     Profil  : compte, pseudo chess.com, réglages
 - Les nouvelles parties sont récupérées toutes seules à chaque ouverture.
 - Les couleurs se changent à un seul endroit : le haut de style.css (« :root »).
+
+NOUVEAUTÉS (18 décembre 2026)
+-----------------------------
+Onglets du bas : Accueil · Parties · Entraînement · Brillants · Amis.
+Ton Profil (compte, pseudo, réglages) s'ouvre en touchant ton initiale, en haut à droite.
+
+ENTRAÎNEMENT
+- Ouvertures : choisis « Avec les Blancs » ou « Avec les Noirs », puis une ouverture
+  (121 ouvertures, 3 865 variantes, base libre de Lichess). Dans sa fiche :
+    • « Étudier les variantes coup par coup » : ▶ avance d'un coup ; à la fin d'une
+      variante, ▶ passe à la suivante (depuis l'endroit où elles se séparent).
+      Flèche verte = coup de la variante, flèches bleues = autres coups de théorie.
+      « Variantes » (en bas) = la liste complète.
+    • « S'entraîner contre le bot » : le bot joue une variante au hasard (d'abord celles
+      pas encore validées). Joue les coups de la théorie ; un coup hors théorie est refusé.
+      Indice = pièce entourée ; Solution = flèche (la variante n'est alors pas validée).
+      À la fin : « Bravo ! Tu as validé la variante … ».
+- Rejouer mes gaffes : comme avant.
+(Pour mettre à jour la base : outils/faire_repertoire.py)
+
+BRILLANTS : tes coups brillants, pourquoi ils le sont (pièce sacrifiée, ce que rapporte
+la suite) et la ligne de Stockfish à rejouer. « Voir dans la partie » ouvre la partie.
+
+AMIS (quand les comptes seront activés) : ton code ami à partager, ajout d'un ami par
+son code, et 3 classements (précision, brillants par partie, gaffes par partie) sur la
+semaine, le mois ou depuis toujours. Règles de sécurité : firestore.rules (racine du projet).

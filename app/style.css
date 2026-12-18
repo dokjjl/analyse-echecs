@@ -398,3 +398,49 @@ form.carte.ligne-pseudo { padding: 10px; }
 .ligne-ami { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
 .ligne-ami b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coach-ligne.multi { white-space: normal; }
+
+/* =====================================================================
+   ENTRAÎNEMENT (hub, ouvertures, écran « Bravo »)
+   ===================================================================== */
+.carte-hub { min-height: 76px; }
+.icone-hub { width: 48px; height: 48px; border-radius: 14px; background: var(--tendre); color: var(--prim); display: grid; place-items: center; flex: none; }
+.carte-bientot { background: transparent; border-style: dashed; }
+.champ-large { display: block; width: calc(100% - 32px); margin: 0 16px 4px; }
+.segments-couleur button { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.segments-couleur i { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.pion-b { background: #fff; border: 1px solid #AEB8C6; } .pion-n { background: var(--encre); }
+.segments.segments-couleur { grid-template-columns: 1fr 1fr; }
+.ligne-ouverture, .ligne-variante { width: 100%; background: none; border: 0; text-align: left; padding: 11px 0; display: flex; align-items: center; gap: 10px; color: var(--encre); }
+.ligne-ouverture:active, .ligne-variante:active { opacity: .7; }
+.ligne-ouverture .milieu, .ligne-variante .milieu { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.ligne-ouverture b, .ligne-variante b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne-variante b { font-size: 14px; }
+.ligne-ouverture small, .ligne-variante small { font-size: 12.5px; color: var(--doux); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne-ouverture .fleche { color: var(--doux); flex: none; }
+.badge-valide { font-size: 12px; font-weight: 700; background: var(--vert-fond); color: var(--vert); border-radius: 999px; padding: 2px 8px; flex: none; }
+.coche { color: var(--vert); font-weight: 800; flex: none; }
+.fiche-ouverture { display: flex; gap: 14px; align-items: center; }
+.fiche-texte { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fiche-coups { font-weight: 700; font-size: 15px; }
+.boutons-fiche { display: grid; gap: 8px; }
+.boutons-fiche button { width: 100%; }
+/* Petit échiquier d'aperçu */
+.mini-plateau { width: 112px; height: 112px; flex: none; display: grid; grid-template-columns: repeat(8, 1fr); border-radius: 8px; overflow: hidden; }
+.mini-plateau > div { display: grid; place-items: center; }
+.mini-plateau .c { background: var(--case-claire); } .mini-plateau .f { background: var(--case-foncee); }
+.mini-plateau span { width: 100%; height: 100%; background-size: cover; }
+/* Étude : coups cliquables dans le coach, coups pas encore joués en pâle */
+.lien-coup { background: var(--tendre); border: 0; border-radius: 6px; padding: 1px 6px; font-weight: 700; color: var(--prim); font-size: 13.5px; }
+.coach-texte .sous { color: var(--doux); }
+.coup.a-venir { color: #AAB3C0; font-weight: 500; }
+.coach-tete > svg { flex: none; color: var(--prim); }
+/* Écran « Bravo » */
+.voile-centre { align-items: center; padding: 20px; }
+.carte-bravo { width: 100%; max-width: 380px; background: var(--carte); border-radius: 24px; padding: 28px 22px 18px; text-align: center; display: flex; flex-direction: column; gap: 8px; animation: monte .25s ease-out; box-shadow: 0 20px 50px rgba(30, 39, 51, .25); }
+.carte-bravo h2 { margin: 4px 0 0; font-size: 28px; font-weight: 800; }
+.carte-bravo p { margin: 0; }
+.carte-bravo .bravo-nom { font-size: 17px; font-weight: 700; color: var(--prim); }
+.carte-bravo .principal, .carte-bravo .secondaire { width: 100%; }
+.carte-bravo .principal { margin-top: 10px; }
+.bravo-icone { display: grid; place-items: center; }
+.bravo-icone.neutre { width: 64px; height: 64px; margin: 0 auto; border-radius: 50%; background: var(--tendre); color: var(--prim); }
