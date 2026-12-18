@@ -449,3 +449,5 @@ form.carte.ligne-pseudo { padding: 10px; }
 .etat-fond { display: flex; align-items: center; gap: 8px; color: var(--prim); font-weight: 600; }
 .etat-fond::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--prim); flex: none; animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .25; } }
+.etat-fond.fini { color: var(--vert); }
+.etat-fond.fini::before { display: none; }

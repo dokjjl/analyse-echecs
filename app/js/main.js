@@ -2264,13 +2264,14 @@ function quitterOuverture() {
 // =====================================================================
 const NB_FOND = 10;
 const fond = { actif: false, numero: 0, partieId: null, etape: '', pct: 0, rang: 0, total: 0,
-               dernierP: null, dernierR: null, activite: 0, echecs: new Set() };
+               dernierP: null, dernierR: null, activite: 0, echecs: new Set(),
+               termines: new Set(), finiA: 0 }; // termines : parties analysées jusqu'au bout (jamais refaites)
 
 // Les parties à (finir d')analyser parmi les 10 dernières.
 async function partiesAAnalyser() {
   const liste = [];
   for (const p of toutesParties.slice(0, NB_FOND)) {
-    if (fond.echecs.has(p.id)) continue;
+    if (fond.echecs.has(p.id) || fond.termines.has(p.id)) continue;
     const r = await lire('analyse:' + p.id);
     if (!r) liste.push({ p, r: null });
     else if (r.brut && r.profondeur < reglages.profondeur) liste.push({ p, r });
@@ -2294,12 +2295,14 @@ async function lancerFond() {
   try {
     const file = await partiesAAnalyser();
     if (!file.length || annule()) return;
+    let aFait = false; // (pour n'afficher « ✓ … analysées » que si on vient de travailler)
     await moteur.demarrer();
     fond.total = file.length;
     // Passe 1 : rapide, pour toutes
     for (const [k, e] of file.entries()) {
       if (annule()) return;
       if (e.r) continue;
+      aFait = true;
       Object.assign(fond, { partieId: e.p.id, etape: 'rapide', rang: k + 1, pct: 0, activite: Date.now() });
       majEtatFond();
       try {
@@ -2338,8 +2341,11 @@ async function lancerFond() {
       fond.dernierR = null;
       await sauverAnalyse(e.p, fin);
       await finaliserAnalyse(e.p, fin);
+      fond.termines.add(e.p.id);
+      aFait = true;
       rafraichirApresFond();
     }
+    if (aFait) fond.finiA = Date.now(); // tout est fait : on l'affiche quelques secondes
   } catch (err) {
     if (err.message !== 'annulé') console.warn('Analyse en fond :', err);
   } finally {
@@ -2368,13 +2374,20 @@ function suiviFond(fait, total) {
 
 // La petite ligne « Analyse automatique… » du menu et de la liste des parties.
 function majEtatFond() {
-  let texte = '';
+  let texte = '', fini = false;
   if (fond.actif && fond.partieId) {
     const p = toutesParties.find(x => x.id === fond.partieId);
     const adv = p ? (jeSuisBlanc(p) ? p.noir.nom : p.blanc.nom) : '';
-    texte = `Analyse auto ${fond.rang}/${fond.total}${adv ? ' · contre ' + adv : ''} · ${fond.etape === 'rapide' ? 'rapide' : 'précise'} ${fond.pct} %`;
+    texte = fond.etape === 'rapide'
+      ? `Bilans rapides ${fond.rang}/${fond.total}${adv ? ' · contre ' + adv : ''}`
+      : `Analyse précise ${fond.rang}/${fond.total}${adv ? ' · contre ' + adv : ''} · ${fond.pct} %`;
+  } else if (Date.now() - fond.finiA < 10000) {
+    const n = Math.min(NB_FOND, toutesParties.length);
+    texte = n > 1 ? `✓ Tes ${n} dernières parties sont analysées` : '✓ Ta dernière partie est analysée';
+    fini = true;
+    setTimeout(majEtatFond, 10500); // puis la ligne disparaît
   }
-  for (const el of document.querySelectorAll('.etat-fond')) { el.textContent = texte; el.hidden = !texte; }
+  for (const el of document.querySelectorAll('.etat-fond')) { el.textContent = texte; el.hidden = !texte; el.classList.toggle('fini', fini); }
 }
 
 // Après chaque partie analysée : le menu et la liste montrent la nouvelle précision.
@@ -2383,10 +2396,13 @@ function rafraichirApresFond() {
   if (!$('accueil').hidden && !$('vue-parties').hidden) afficherListe();
 }
 
-// Garde-fou : si plus rien n'avance pendant 90 s (écran allumé), on relance Stockfish.
+// Garde-fou : si Stockfish ne donne plus AUCUN signe de vie pendant 2 minutes (écran allumé),
+// on relance. (Une position difficile peut demander 1 à 2 min : tant que Stockfish calcule,
+// il envoie des messages, donc on ne l'interrompt pas.)
 setInterval(() => {
   if (document.hidden) { fond.activite = Date.now(); return; }
-  if (fond.actif && Date.now() - fond.activite > 90000) {
+  const derniereVie = Math.max(fond.activite, moteur.derniereActivite || 0);
+  if (fond.actif && Date.now() - derniereVie > 120000) {
     console.warn('Analyse en fond bloquée : relance');
     arreterFond().then(() => { moteur.redemarrer('analyse en fond bloquée'); planifierFond(3000); });
   }
