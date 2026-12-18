@@ -90,3 +90,9 @@ la suite) et la ligne de Stockfish à rejouer. « Voir dans la partie » ouvre l
 AMIS (quand les comptes seront activés) : ton code ami à partager, ajout d'un ami par
 son code, et 3 classements (précision, brillants par partie, gaffes par partie) sur la
 semaine, le mois ou depuis toujours. Règles de sécurité : firestore.rules (racine du projet).
+
+COMPTES ACTIVÉS (18/12/2026)
+- Projet Firebase « analyse-echecs » (ID analyse-echecs-1d3ac), formule gratuite Spark.
+- Connexion par e-mail + mot de passe ; base Firestore en Europe (eur3) ; règles = firestore.rules.
+- Console : https://console.firebase.google.com/project/analyse-echecs-1d3ac
+  (onglet Authentication → Utilisateurs pour voir les comptes créés).

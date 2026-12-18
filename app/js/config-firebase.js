@@ -17,4 +17,12 @@
 // Firestore (fichier firestore.rules), qui interdisent à chacun de lire
 // ou modifier les données des autres.
 // =====================================================================
-export const CONFIG_FIREBASE = null;
+// Projet « analyse-echecs » (créé le 18/12/2026, base Firestore en Europe : eur3).
+export const CONFIG_FIREBASE = {
+  apiKey: "AIzaSyAABjTKv2N5XnwZV-QMCCPr_loMsR90tD0",
+  authDomain: "analyse-echecs-1d3ac.firebaseapp.com",
+  projectId: "analyse-echecs-1d3ac",
+  storageBucket: "analyse-echecs-1d3ac.firebasestorage.app",
+  messagingSenderId: "534707514045",
+  appId: "1:534707514045:web:933409a52207bc2fd425d4",
+};
