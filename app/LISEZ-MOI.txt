@@ -96,3 +96,11 @@ COMPTES ACTIVÉS (18/12/2026)
 - Connexion par e-mail + mot de passe ; base Firestore en Europe (eur3) ; règles = firestore.rules.
 - Console : https://console.firebase.google.com/project/analyse-echecs-1d3ac
   (onglet Authentication → Utilisateurs pour voir les comptes créés).
+
+ANALYSE AUTOMATIQUE (18/12/2026)
+- Dès que l'appli est ouverte, Stockfish analyse tout seul tes 10 dernières parties :
+  d'abord une passe rapide pour toutes (bilan prêt en quelques secondes), puis l'affinage
+  à la profondeur choisie. Une ligne « Analyse auto … » l'indique sur le menu.
+- Ouvrir une partie met l'analyse automatique en pause (rien n'est perdu) ; elle reprend après.
+- Réglage : Profil → « Analyser automatiquement mes 10 dernières parties ».
+- Limite de l'iPhone : rien ne tourne quand l'appli est fermée ou l'écran éteint.

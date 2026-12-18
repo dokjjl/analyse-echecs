@@ -14,6 +14,7 @@
 //  10. Rubrique « Coups brillants »
 //  11. Amis et classement
 //  12. Entraînement : hub, ouvertures (étude et bot)
+//  13. Analyse automatique en fond des 10 dernières parties
 // =====================================================================
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
@@ -45,7 +46,7 @@ moteur.surRedemarrage = () => toast('Stockfish s\'était bloqué : relancé auto
 // =====================================================================
 // 1. OUTILS ET RÉGLAGES
 // =====================================================================
-const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, silencieux: false, pieces: 'perso', erreursAussi: false };
+const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, silencieux: false, pieces: 'perso', erreursAussi: false, analyseAuto: true };
 try { Object.assign(reglages, JSON.parse(localStorage.getItem('reglages') || '{}')); } catch (e) {}
 // Une seule fois : on passe tout le monde sur le nouveau jeu de pièces « perso » (on peut revenir aux autres dans Réglages).
 if (!localStorage.getItem('pieces-perso-vues')) { reglages.pieces = 'perso'; localStorage.setItem('pieces-perso-vues', '1'); sauverReglages(); }
@@ -100,6 +101,8 @@ function montrerEcran(nom) {
   // L'écran de partie ne défile jamais (tout tient sur l'écran).
   document.documentElement.classList.toggle('fixe', nom === 'partie');
   window.scrollTo(0, 0);
+  // L'analyse automatique laisse la place à l'écran de partie, et reprend ailleurs.
+  if (nom === 'partie') arreterFond(); else if (nom === 'appli') planifierFond();
 }
 
 // --- Les 4 onglets du bas ---
@@ -161,6 +164,7 @@ async function recuperer() {
   afficherListe();
   afficherMenu();
   await extraireToutesLesGaffes();
+  planifierFond(500);
 }
 $('btn-recuperer').addEventListener('click', recuperer);
 
@@ -250,7 +254,7 @@ async function afficherMenu() {
   const adv = jeSuisBlanc(p) ? p.noir : p.blanc;
   const camp = jeSuisBlanc(p) ? 'w' : 'b';
   const analyse = resumes[p.id] ? await lire('analyse:' + p.id) : null;
-  let detail = 'Pas encore analysée';
+  let detail = fond.actif && fond.partieId === p.id ? 'Analyse automatique en cours…' : 'Pas encore analysée';
   if (analyse) {
     const c = analyse.resume[camp].compte;
     const morceaux = [`Précision ${nf1.format(analyse.resume[camp].precision)}`];
@@ -334,6 +338,7 @@ let numeroAnalyse = 0, analyseAnnulee = false;
 let progres = null;          // { texte, pct } pendant l'analyse
 
 async function ouvrirPartie(p) {
+  await arreterFond(); // (l'analyse en fond garde ce qu'elle a fait : on le reprend ici)
   modeEntrainement(false);
   brillantOuvert = null;
   partie = p;
@@ -1062,6 +1067,7 @@ function htmlReglages() {
   const options = [14, 16, 18, 20, 22, 24].map(p => `<option ${p === reglages.profondeur ? 'selected' : ''}>${p}</option>`).join('');
   return `
     <div class="reglage"><span>Profondeur de Stockfish</span><select id="r-prof">${options}</select></div>
+    <div class="reglage"><span>Analyser automatiquement mes ${NB_FOND} dernières parties<br><small>dès que l'appli est ouverte</small></span><input type="checkbox" id="r-auto" ${reglages.analyseAuto !== false ? 'checked' : ''}></div>
     <div class="reglage"><span>Sons des pièces</span><input type="checkbox" id="r-sons" ${reglages.sons ? 'checked' : ''}></div>
     <div class="reglage"><span>Sons même en mode silencieux<br><small>peut couper la musique d'une autre appli</small></span><input type="checkbox" id="r-silencieux" ${reglages.silencieux ? 'checked' : ''}></div>
     <div class="reglage"><span>« Mes gaffes » : inclure aussi erreurs et occasions manquées</span><input type="checkbox" id="r-erreurs" ${reglages.erreursAussi ? 'checked' : ''}></div>
@@ -1087,6 +1093,7 @@ function brancherReglages() {
   $('r-silencieux').addEventListener('change', () => { reglages.silencieux = $('r-silencieux').checked; sonsMemeEnSilencieux(reglages.silencieux); sauverReglages(); jouerSon('coup'); });
   $('r-erreurs').addEventListener('change', async () => { reglages.erreursAussi = $('r-erreurs').checked; sauverReglages(); localStorage.removeItem('gaffes-extraites'); await extraireToutesLesGaffes(); });
   $('r-cloud').addEventListener('change', () => { reglages.cloud = $('r-cloud').checked; sauverReglages(); });
+  $('r-auto').addEventListener('change', () => { reglages.analyseAuto = $('r-auto').checked; sauverReglages(); if (reglages.analyseAuto) planifierFond(); else arreterFond(); });
   $('r-tables').addEventListener('change', () => { reglages.tables = $('r-tables').checked; sauverReglages(); });
 }
 
@@ -2243,6 +2250,149 @@ function quitterOuverture() {
   ecranEnt = { ...ecranEnt, ecran: 'ouverture', idx, couleur };
   montrerOnglet('entrainement');
 }
+
+// =====================================================================
+// 13. ANALYSE AUTOMATIQUE EN FOND
+// ---------------------------------------------------------------------
+// Dès que l'appli est ouverte (menu, listes, entraînement…), Stockfish analyse
+// tout seul tes 10 dernières parties, de la plus récente à la plus ancienne :
+//   1) d'abord la passe RAPIDE de chacune (le bilan est prêt en quelques secondes),
+//   2) puis l'AFFINAGE à la profondeur choisie, une partie après l'autre.
+// Quand tu ouvres une partie, l'analyse en fond s'arrête (le travail fait est
+// gardé et l'écran de la partie le reprend), puis elle repart quand tu reviens.
+// Limite de l'iPhone : rien ne tourne quand l'appli est fermée ou l'écran éteint.
+// =====================================================================
+const NB_FOND = 10;
+const fond = { actif: false, numero: 0, partieId: null, etape: '', pct: 0, rang: 0, total: 0,
+               dernierP: null, dernierR: null, activite: 0, echecs: new Set() };
+
+// Les parties à (finir d')analyser parmi les 10 dernières.
+async function partiesAAnalyser() {
+  const liste = [];
+  for (const p of toutesParties.slice(0, NB_FOND)) {
+    if (fond.echecs.has(p.id)) continue;
+    const r = await lire('analyse:' + p.id);
+    if (!r) liste.push({ p, r: null });
+    else if (r.brut && r.profondeur < reglages.profondeur) liste.push({ p, r });
+  }
+  return liste;
+}
+
+// Lance l'analyse en fond un peu plus tard (on laisse l'écran s'afficher d'abord).
+function planifierFond(delai = 1500) {
+  clearTimeout(planifierFond.t);
+  if (reglages.analyseAuto === false) return;
+  planifierFond.t = setTimeout(lancerFond, delai);
+}
+
+async function lancerFond() {
+  if (fond.actif || !pseudo || !$('partie').hidden || reglages.analyseAuto === false) return;
+  const numero = ++fond.numero;
+  const annule = () => numero !== fond.numero || !$('partie').hidden;
+  fond.actif = true;
+  fond.activite = Date.now();
+  try {
+    const file = await partiesAAnalyser();
+    if (!file.length || annule()) return;
+    await moteur.demarrer();
+    fond.total = file.length;
+    // Passe 1 : rapide, pour toutes
+    for (const [k, e] of file.entries()) {
+      if (annule()) return;
+      if (e.r) continue;
+      Object.assign(fond, { partieId: e.p.id, etape: 'rapide', rang: k + 1, pct: 0, activite: Date.now() });
+      majEtatFond();
+      try {
+        e.r = await analyserPartie(e.p, { moteur, profondeur: Math.min(PROFONDEUR_RAPIDE, reglages.profondeur),
+          cloud: reglages.cloud, tables: reglages.tables, annule, progres: suiviFond });
+      } catch (err) {
+        if (annule() || err.message === 'annulé') return;
+        console.warn('Analyse en fond impossible', e.p.id, err); fond.echecs.add(e.p.id); continue;
+      }
+      await sauverAnalyse(e.p, e.r);
+      rafraichirApresFond();
+    }
+    // Passe 2 : affinage, une partie après l'autre
+    for (const [k, e] of file.entries()) {
+      if (annule()) return;
+      if (!e.r || !e.r.brut || e.r.profondeur >= reglages.profondeur) continue;
+      Object.assign(fond, { partieId: e.p.id, etape: 'affinage', rang: k + 1, pct: 0, dernierP: e.p, dernierR: null, activite: Date.now() });
+      majEtatFond();
+      const base = e.r;
+      let derniereSauvegarde = performance.now();
+      let fin;
+      try {
+        fin = await analyserPartie(e.p, {
+          moteur, profondeur: reglages.profondeur, cloud: false, tables: reglages.tables, annule,
+          evalsDepart: base.brut, progres: suiviFond,
+          surMiseAJour: r => {
+            r.profondeur = base.profondeur; // pas encore fini
+            fond.dernierR = r;
+            if (performance.now() - derniereSauvegarde > 10000) { derniereSauvegarde = performance.now(); sauverAnalyse(e.p, r); }
+          },
+        });
+      } catch (err) {
+        if (annule() || err.message === 'annulé') return;
+        console.warn('Affinage en fond impossible', e.p.id, err); fond.echecs.add(e.p.id); continue;
+      }
+      fond.dernierR = null;
+      await sauverAnalyse(e.p, fin);
+      await finaliserAnalyse(e.p, fin);
+      rafraichirApresFond();
+    }
+  } catch (err) {
+    if (err.message !== 'annulé') console.warn('Analyse en fond :', err);
+  } finally {
+    if (numero === fond.numero) { fond.actif = false; fond.partieId = null; majEtatFond(); }
+  }
+}
+
+// Arrête l'analyse en fond et garde le travail déjà fait (à attendre avant d'ouvrir une partie).
+async function arreterFond() {
+  clearTimeout(planifierFond.t);
+  if (!fond.actif) return;
+  fond.numero++;
+  fond.actif = false;
+  moteur.toutArreter();
+  const { dernierP, dernierR } = fond;
+  fond.dernierR = null; fond.partieId = null;
+  if (dernierP && dernierR) await sauverAnalyse(dernierP, dernierR);
+  majEtatFond();
+}
+
+function suiviFond(fait, total) {
+  fond.pct = Math.round(100 * fait / total);
+  fond.activite = Date.now();
+  if (performance.now() - (suiviFond.dernier || 0) > 700) { suiviFond.dernier = performance.now(); majEtatFond(); }
+}
+
+// La petite ligne « Analyse automatique… » du menu et de la liste des parties.
+function majEtatFond() {
+  let texte = '';
+  if (fond.actif && fond.partieId) {
+    const p = toutesParties.find(x => x.id === fond.partieId);
+    const adv = p ? (jeSuisBlanc(p) ? p.noir.nom : p.blanc.nom) : '';
+    texte = `Analyse auto ${fond.rang}/${fond.total}${adv ? ' · contre ' + adv : ''} · ${fond.etape === 'rapide' ? 'rapide' : 'précise'} ${fond.pct} %`;
+  }
+  for (const el of document.querySelectorAll('.etat-fond')) { el.textContent = texte; el.hidden = !texte; }
+}
+
+// Après chaque partie analysée : le menu et la liste montrent la nouvelle précision.
+function rafraichirApresFond() {
+  if (!$('accueil').hidden && !$('vue-accueil').hidden) afficherMenu();
+  if (!$('accueil').hidden && !$('vue-parties').hidden) afficherListe();
+}
+
+// Garde-fou : si plus rien n'avance pendant 90 s (écran allumé), on relance Stockfish.
+setInterval(() => {
+  if (document.hidden) { fond.activite = Date.now(); return; }
+  if (fond.actif && Date.now() - fond.activite > 90000) {
+    console.warn('Analyse en fond bloquée : relance');
+    arreterFond().then(() => { moteur.redemarrer('analyse en fond bloquée'); planifierFond(3000); });
+  }
+}, 10000);
+// Retour dans l'appli (après l'avoir quittée) : on reprend.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('partie').hidden) planifierFond(2000); });
 
 // =====================================================================
 // 7. « DEMANDER À CLAUDE » ET DÉMARRAGE
