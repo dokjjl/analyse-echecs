@@ -1,8 +1,8 @@
 // =====================================================================
 // graphe.js — Le graphe d'évaluation de toute la partie
 // ---------------------------------------------------------------------
-// Zone blanche = avantage des Blancs, zone sombre = avantage des Noirs
-// (en chances de gain, donc les gros écarts se voient bien).
+// Zone bleu pâle = avantage des Blancs (plus elle est haute, plus les Blancs mènent),
+// en chances de gain : les gros écarts se voient bien.
 // Des points de couleur marquent gaffes, erreurs, occasions et brillants,
 // un trait vertical montre où on en est. Toucher / glisser = aller au coup.
 // =====================================================================
@@ -15,8 +15,8 @@ const MARQUES = ['brillant', 'tresbon', 'occasion', 'erreur', 'gaffe'];
 export function dessinerGraphe(conteneur, { valeurs, classes, ply, allerA }) {
   const L = conteneur.clientWidth || 300, H = conteneur.clientHeight || 52;
   if (!valeurs || valeurs.length < 2) {
-    conteneur.innerHTML = `<svg width="${L}" height="${H}"><rect width="${L}" height="${H}" fill="#403d39"/>` +
-      `<line x1="0" y1="${H / 2}" x2="${L}" y2="${H / 2}" stroke="#6b6865" stroke-width="1"/></svg>`;
+    conteneur.innerHTML = `<svg width="${L}" height="${H}"><rect width="${L}" height="${H}" fill="#FFFFFF"/>` +
+      `<line x1="0" y1="${H / 2}" x2="${L}" y2="${H / 2}" stroke="#D5DCE6" stroke-width="1" stroke-dasharray="2 3"/></svg>`;
     return;
   }
   const n = valeurs.length - 1;
@@ -26,18 +26,21 @@ export function dessinerGraphe(conteneur, { valeurs, classes, ply, allerA }) {
   let chemin = `M0 ${H}`;
   valeurs.forEach((v, i) => { chemin += ` L${x(i).toFixed(1)} ${y(v).toFixed(1)}`; });
   chemin += ` L${L} ${H} Z`;
+  // Le trait de la courbe seule (sans les bords du bas).
+  const ligne = valeurs.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
 
   let points = '';
   (classes || []).forEach((c, i) => {
     if (!MARQUES.includes(c)) return;
-    points += `<circle cx="${x(i + 1).toFixed(1)}" cy="${y(valeurs[i + 1]).toFixed(1)}" r="3.6" fill="${CLASSES[c].couleur}" stroke="#1f1e1c" stroke-width="1"/>`;
+    points += `<circle cx="${x(i + 1).toFixed(1)}" cy="${y(valeurs[i + 1]).toFixed(1)}" r="3.6" fill="${CLASSES[c].couleur}" stroke="#fff" stroke-width="1.5"/>`;
   });
   conteneur.innerHTML =
     `<svg width="${L}" height="${H}" role="img" aria-label="Graphe d'évaluation de la partie">` +
-    `<rect width="${L}" height="${H}" fill="#403d39"/>` +
-    `<path d="${chemin}" fill="#f0efeb"/>` +
-    `<line x1="0" y1="${H / 2}" x2="${L}" y2="${H / 2}" stroke="#8a8885" stroke-width="1" stroke-dasharray="2 3" opacity=".7"/>` +
-    `<line x1="${x(ply).toFixed(1)}" y1="0" x2="${x(ply).toFixed(1)}" y2="${H}" stroke="#81b64c" stroke-width="2"/>` +
+    `<rect width="${L}" height="${H}" fill="#FFFFFF"/>` +
+    `<path d="${chemin}" fill="#E2E9F4"/>` +
+    `<path d="${ligne}" fill="none" stroke="#43699E" stroke-width="1.6" stroke-linejoin="round"/>` +
+    `<line x1="0" y1="${H / 2}" x2="${L}" y2="${H / 2}" stroke="#AEBBCD" stroke-width="1" stroke-dasharray="2 3" opacity=".8"/>` +
+    `<line x1="${x(ply).toFixed(1)}" y1="0" x2="${x(ply).toFixed(1)}" y2="${H}" stroke="#1E2733" stroke-width="1.5"/>` +
     points + `</svg>`;
 
   // Toucher ou glisser le doigt sur le graphe pour se déplacer dans la partie.

@@ -16,17 +16,19 @@ import { estSacrifice, versCoup, sanFr } from './commentaires.js';
 import { ouverture } from './ouvertures.js';
 
 // Les catégories, dans l'ordre d'affichage du résumé.
+// couleur = couleur vive (points du graphe) ; fond / texte = version pastel
+// (pastilles et textes de l'interface claire « Brume bleue »).
 export const CLASSES = {
-  brillant:    { nom: 'Brillant',         symbole: '!!', couleur: '#26c2a3' },
-  tresbon:     { nom: 'Très bon',         symbole: '!',  couleur: '#749bbf' },
-  meilleur:    { nom: 'Meilleur',         symbole: '★',  couleur: '#81b64c' },
-  excellent:   { nom: 'Excellent',        symbole: '✓✓', couleur: '#96bc4b' },
-  bon:         { nom: 'Bon',              symbole: '✓',  couleur: '#96af8b' },
-  theorie:     { nom: 'Théorie',          symbole: 'Th', couleur: '#a88865' },
-  imprecision: { nom: 'Imprécision',      symbole: '?!', couleur: '#f7c045' },
-  erreur:      { nom: 'Erreur',           symbole: '?',  couleur: '#ffa459' },
-  occasion:    { nom: 'Occasion manquée', symbole: '×',  couleur: '#ff7769' },
-  gaffe:       { nom: 'Gaffe',            symbole: '??', couleur: '#fa412d' },
+  brillant:    { nom: 'Brillant',         symbole: '!!', couleur: '#26c2a3', fond: '#CDEEE6', texte: '#11695C' },
+  tresbon:     { nom: 'Très bon',         symbole: '!',  couleur: '#749bbf', fond: '#DCE7F5', texte: '#2D5689' },
+  meilleur:    { nom: 'Meilleur',         symbole: '★',  couleur: '#81b64c', fond: '#DCEDD0', texte: '#3A6A1F' },
+  excellent:   { nom: 'Excellent',        symbole: '✓✓', couleur: '#96bc4b', fond: '#E4F0DA', texte: '#456B2C' },
+  bon:         { nom: 'Bon',              symbole: '✓',  couleur: '#96af8b', fond: '#E8ECE4', texte: '#4D5C47' },
+  theorie:     { nom: 'Théorie',          symbole: 'Th', couleur: '#a88865', fond: '#EEE4D6', texte: '#795833' },
+  imprecision: { nom: 'Imprécision',      symbole: '?!', couleur: '#f7c045', fond: '#FAEDC4', texte: '#775800' },
+  erreur:      { nom: 'Erreur',           symbole: '?',  couleur: '#ffa459', fond: '#FBDFCB', texte: '#97470F' },
+  occasion:    { nom: 'Occasion manquée', symbole: '×',  couleur: '#ff7769', fond: '#F9DADA', texte: '#962E2E' },
+  gaffe:       { nom: 'Gaffe',            symbole: '??', couleur: '#fa412d', fond: '#F7D2CD', texte: '#A2281C' },
 };
 export const MAUVAIS = ['imprecision', 'erreur', 'occasion', 'gaffe'];
 

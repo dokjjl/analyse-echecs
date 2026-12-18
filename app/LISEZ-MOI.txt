@@ -52,3 +52,15 @@ Comptes (sauvegarde en ligne) — à activer une seule fois
    4. Paramètres du projet → Vos applications → </> (Web) → copier l'objet
       firebaseConfig dans js/config-firebase.js (à la place de null).
    5. Redéposer le dossier sur Netlify.
+
+NOUVELLE PRÉSENTATION (décembre 2026) — « Brume bleue »
+-------------------------------------------------------
+- Au premier lancement : écran de connexion (compte, si activé), puis ton
+  pseudo chess.com. Ensuite, l'appli s'ouvre directement sur le MENU D'ACCUEIL.
+- 4 onglets en bas :
+    Accueil : dernière partie, gaffes à revoir, tes chiffres, parties récentes
+    Parties : toutes tes parties (bouton ↻ en haut pour chercher les nouvelles)
+    Gaffes  : rejouer tes gaffes
+    Profil  : compte, pseudo chess.com, réglages
+- Les nouvelles parties sont récupérées toutes seules à chaque ouverture.
+- Les couleurs se changent à un seul endroit : le haut de style.css (« :root »).
