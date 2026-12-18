@@ -35,8 +35,10 @@ moteur.surRedemarrage = () => toast('Stockfish s\'était bloqué : relancé auto
 // =====================================================================
 // 1. OUTILS ET RÉGLAGES
 // =====================================================================
-const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, silencieux: false, pieces: 'maestro', erreursAussi: false };
+const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, silencieux: false, pieces: 'perso', erreursAussi: false };
 try { Object.assign(reglages, JSON.parse(localStorage.getItem('reglages') || '{}')); } catch (e) {}
+// Une seule fois : on passe tout le monde sur le nouveau jeu de pièces « perso » (on peut revenir aux autres dans Réglages).
+if (!localStorage.getItem('pieces-perso-vues')) { reglages.pieces = 'perso'; localStorage.setItem('pieces-perso-vues', '1'); sauverReglages(); }
 function sauverReglages() { try { localStorage.setItem('reglages', JSON.stringify(reglages)); } catch (e) {} }
 activerSons(reglages.sons);
 sonsMemeEnSilencieux(reglages.silencieux);
@@ -866,7 +868,7 @@ $('feuille-contenu').addEventListener('click', e => {
 });
 
 // --- Réglages ---
-const JEUX_PIECES = ['maestro', 'cardinal', 'cburnett', 'california'];
+const JEUX_PIECES = ['perso', 'maestro', 'cardinal', 'cburnett', 'california'];
 function ouvrirReglages() {
   const options = [14, 16, 18, 20, 22, 24].map(p => `<option ${p === reglages.profondeur ? 'selected' : ''}>${p}</option>`).join('');
   ouvrirFeuille('Réglages', `
@@ -878,7 +880,7 @@ function ouvrirReglages() {
     <div class="reglage"><span>Tables de finales (≤ 7 pièces)</span><input type="checkbox" id="r-tables" ${reglages.tables ? 'checked' : ''}></div>
     <div class="reglage"><span>Pièces</span><span class="choix-pieces">${JEUX_PIECES.map(j => `<button data-jeu="${j}" class="${j === reglages.pieces ? 'actif' : ''}" aria-label="Pièces ${j}"></button>`).join('')}</span></div>
     <p class="note">${self.crossOriginIsolated ? 'Moteur multi-cœur disponible.' : 'Moteur en mode 1 cœur (ouvre l\'appli directement, pas dans un aperçu).'}
-    Stockfish 19 (WebAssembly officiel). Pièces : lichess-org (licences libres).</p>
+    Stockfish 19 (WebAssembly officiel). Pièces : jeu perso (Nano Banana) et lichess-org (licences libres).</p>
     <button class="gris large" style="width:100%;margin:8px 0" id="r-effacer">Effacer les analyses gardées</button>`);
   // Aperçu de chaque jeu de pièces : un cavalier blanc dessiné avec son propre fichier.
   for (const b of document.querySelectorAll('.choix-pieces button')) {

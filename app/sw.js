@@ -8,7 +8,7 @@
 //    qui autorise Stockfish à utiliser plusieurs cœurs. (Sur Netlify, le
 //    fichier _headers les envoie déjà ; ceci sert de roue de secours.)
 // =====================================================================
-const CACHE = 'analyse-echecs-v11';
+const CACHE = 'analyse-echecs-v12';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
