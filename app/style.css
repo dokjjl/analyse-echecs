@@ -101,19 +101,19 @@ h1, h2 { letter-spacing: -0.02em; }
 .entete-menu { display: flex; align-items: center; justify-content: space-between; padding: 22px 16px 10px; }
 .entete-menu h1 { margin: 0; font-size: 28px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bonjour { font-size: 14px; color: var(--doux); }
-.avatar-rond { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--tendre); color: var(--prim); font-weight: 800; font-size: 17px; flex: none; }
+.avatar-rond { position: relative; width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--tendre); color: var(--prim); font-weight: 800; font-size: 17px; flex: none; }
 
 /* Barre d'onglets en bas */
 .onglets-bas {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   background: color-mix(in srgb, var(--carte) 94%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--trait); padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px);
 }
 .onglets-bas button { position: relative; background: none; border: 0; min-height: 50px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--doux); font-size: 11px; font-weight: 500; }
 .onglets-bas button.actif { color: var(--prim); font-weight: 700; }
 .compteur { position: absolute; top: 2px; left: calc(50% + 6px); background: var(--rouge); color: #fff; border-radius: 999px; font-size: 11px; font-weight: 700; padding: 0 6px; line-height: 17px; min-width: 17px; text-align: center; }
-.pastille-compte { position: absolute; top: 6px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: #4C9A55; border: 2px solid var(--carte); }
+.pastille-compte { position: absolute; top: 0; right: 0; width: 11px; height: 11px; border-radius: 50%; background: #4C9A55; border: 2px solid var(--fond); }
 
 /* Cartes */
 .carte { background: var(--carte); border: 1px solid var(--trait); border-radius: var(--rayon); padding: 16px; margin: 0 16px 12px; }
@@ -365,3 +365,36 @@ cg-board square.current-premove { background-color: rgba(20, 30, 85, 0.4); }
 /* Boutons du coach : jamais sur deux lignes ; sur petit écran, « Demander à Claude » devient « Claude » */
 .coach-actions button { white-space: nowrap; }
 @media (max-width: 380px) { .sur-grand-ecran { display: none; } }
+
+/* ---------- Avatar (ouvre le Profil) dans les en-têtes ---------- */
+.entete-vue .avatar-rond { width: 38px; height: 38px; font-size: 15px; }
+.boutons-entete { display: flex; align-items: center; gap: 4px; }
+.entete-retour { justify-content: flex-start; gap: 4px; padding-left: 6px; }
+.onglets-bas button { font-size: 10.5px; }
+
+/* ---------- Coups brillants ---------- */
+.chiffre-brillant { color: #11695C; }
+#vue-brillants .ligne-gaffe { grid-template-columns: 28px minmax(0, 1fr) 22px; }
+#vue-brillants .ligne-gaffe .fleche { color: var(--doux); }
+
+/* ---------- Amis et classement ---------- */
+.code-ami { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.code-ami .code { font-size: 26px; font-weight: 800; letter-spacing: 0.12em; color: var(--prim); }
+form.carte.ligne-pseudo { padding: 10px; }
+#code-ami { text-transform: uppercase; letter-spacing: 0.08em; }
+.segments { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 4px 16px 12px; padding: 4px; background: var(--tendre); border-radius: 12px; }
+.segments button { border: 0; background: none; min-height: 36px; border-radius: 9px; font-weight: 600; font-size: 14px; color: var(--doux); }
+.segments button.actif { background: var(--carte); color: var(--encre); box-shadow: 0 1px 3px rgba(30, 39, 51, .12); }
+.carte-titre small { font-weight: 500; color: var(--doux); font-size: 12px; }
+.ligne-classement { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--trait); }
+.ligne-classement.moi { background: var(--tendre); margin: 0 -14px; padding: 10px 14px; }
+.ligne-classement .rang { width: 18px; text-align: center; font-weight: 800; color: var(--doux); flex: none; }
+.ligne-classement:first-child .rang { color: var(--accent); }
+.avatar-rond.mini { width: 30px; height: 30px; font-size: 13px; display: grid; place-items: center; flex: none; }
+.ligne-classement .qui { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.ligne-classement .qui b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne-classement .qui small { font-size: 12px; color: var(--doux); }
+.ligne-classement .valeur { font-weight: 800; font-size: 16px; flex: none; }
+.ligne-ami { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+.ligne-ami b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coach-ligne.multi { white-space: normal; }

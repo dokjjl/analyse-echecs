@@ -1,10 +1,22 @@
 rules_version = '2';
-// Chaque utilisateur ne peut lire et écrire QUE ses propres données :
-// utilisateurs/<son identifiant> et tout ce qui est rangé dessous.
+// Règles de sécurité de la base Firestore (à coller dans la console Firebase → Firestore → Règles).
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Tes données privées (analyses, gaffes, liste d'amis) : toi seul.
     match /utilisateurs/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    // Fiche publique pour le classement (pseudo + moyennes) : lisible par les joueurs connectés,
+    // modifiable seulement par son propriétaire.
+    match /joueurs/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+    // Codes amis : on peut en lire un (pour ajouter un ami) et créer le sien, jamais le changer.
+    match /codes/{code} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
     }
   }
 }

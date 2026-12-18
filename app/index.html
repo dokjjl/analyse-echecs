@@ -68,7 +68,7 @@
     <div id="vue-accueil" class="vue">
       <header class="entete-menu">
         <div><div class="bonjour">Bonjour</div><h1 id="nom-menu">…</h1></div>
-        <button id="avatar-menu" class="avatar-rond" aria-label="Mon profil">?</button>
+        <button id="avatar-menu" class="avatar-rond bouton-profil" aria-label="Mon profil">?<span class="pastille-compte" hidden></span></button>
       </header>
       <p id="etat-menu" class="info"></p>
       <div id="contenu-menu"></div>
@@ -78,9 +78,10 @@
     <div id="vue-parties" class="vue" hidden>
       <header class="entete-vue">
         <h1>Mes parties</h1>
-        <button id="btn-recuperer" class="bouton-icone" aria-label="Chercher les nouvelles parties">
+<div class="boutons-entete"><button id="btn-recuperer" class="bouton-icone" aria-label="Chercher les nouvelles parties">
           <svg viewBox="0 0 24 24" width="22" height="22"><path d="M20 12a8 8 0 11-2.3-5.6M20 4v4h-4" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
+        <button class="avatar-rond bouton-profil" aria-label="Mon profil">?</button></div>
       </header>
       <div id="barre-recup" class="progression" hidden><div></div></div>
       <p id="etat-recup" class="info"></p>
@@ -98,14 +99,32 @@
 
     <!-- ---------- Onglet « Gaffes » : rejouer les positions où tu as gaffé ---------- -->
     <div id="vue-gaffes" class="vue" hidden>
-      <header class="entete-vue"><h1>Mes gaffes</h1></header>
+      <header class="entete-vue"><h1>Mes gaffes</h1><button class="avatar-rond bouton-profil" aria-label="Mon profil">?</button></header>
       <div id="resume-gaffes" class="resume-gaffes"></div>
       <ul id="liste-gaffes" class="liste-carte"></ul>
     </div>
 
-    <!-- ---------- Onglet « Profil » : compte, pseudo, réglages ---------- -->
+    <!-- ---------- Onglet « Brillants » : tes coups brillants expliqués ---------- -->
+    <div id="vue-brillants" class="vue" hidden>
+      <header class="entete-vue"><h1>Coups brillants</h1><button class="avatar-rond bouton-profil" aria-label="Mon profil">?</button></header>
+      <div id="resume-brillants"></div>
+      <ul id="liste-brillants" class="liste-carte"></ul>
+    </div>
+
+    <!-- ---------- Onglet « Amis » : code ami et classements ---------- -->
+    <div id="vue-amis" class="vue" hidden>
+      <header class="entete-vue"><h1>Amis</h1><button class="avatar-rond bouton-profil" aria-label="Mon profil">?</button></header>
+      <div id="contenu-amis"></div>
+    </div>
+
+    <!-- ---------- Profil (ouvert depuis ton avatar) : compte, pseudo, réglages ---------- -->
     <div id="vue-profil" class="vue" hidden>
-      <header class="entete-vue"><h1>Profil</h1></header>
+      <header class="entete-vue entete-retour">
+        <button id="retour-profil" class="bouton-icone" aria-label="Retour">
+          <svg viewBox="0 0 24 24" width="24" height="24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <h1>Profil</h1>
+      </header>
       <div id="contenu-profil"></div>
     </div>
   </main>
@@ -122,9 +141,11 @@
       <svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 100 8 4 4 0 000-8z" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Gaffes</span>
       <span id="nb-gaffes" class="compteur" hidden></span>
     </button>
-    <button id="onglet-profil" data-onglet="profil" role="tab">
-      <svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Profil</span>
-      <span id="pastille-compte" class="pastille-compte" hidden></span>
+    <button id="onglet-brillants" data-onglet="brillants" role="tab">
+      <svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></svg><span>Brillants</span>
+    </button>
+    <button id="onglet-amis" data-onglet="amis" role="tab">
+      <svg viewBox="0 0 24 24" width="24" height="24"><path d="M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20c1-3.6 3.4-5.5 6.5-5.5s5.5 1.9 6.5 5.5M16 4.3a3.5 3.5 0 010 6.4M18 14.8c1.7.7 2.9 2.4 3.5 5.2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Amis</span>
     </button>
   </nav>
 </section>

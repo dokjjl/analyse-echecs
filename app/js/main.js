@@ -11,6 +11,8 @@
 //   7. « Demander à Claude », démarrage
 //   8. Rubrique « Mes gaffes » (entraînement)
 //   9. Comptes et sauvegarde en ligne
+//  10. Rubrique « Coups brillants »
+//  11. Amis et classement
 // =====================================================================
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
@@ -26,6 +28,9 @@ import { jouerSon, sonDuCoup, activerSons, sonsMemeEnSilencieux } from './sons.j
 import { comptesActifs, initCompte, surChangementCompte, utilisateurActuel, creerCompte, connecter, deconnecter,
          motDePasseOublie, lireProfil, majProfil, sauverEnLigne, supprimerEnLigne, lireEnLigne, cleSure } from './compte.js';
 import { extraireGaffes, fusionner, aRevoir, noterTentative, trier } from './gaffes.js';
+import { extraireBrillants, expliquerBrillant, pieceOfferte } from './brillants.js';
+import { bilanPartie, calculerStats, valeursClassement } from './stats.js';
+import { publierJoueur, lireJoueur, monCodeAmi, trouverParCode } from './compte.js';
 
 const $ = id => document.getElementById(id);
 const moteur = new Moteur();
@@ -93,18 +98,25 @@ function montrerEcran(nom) {
 }
 
 // --- Les 4 onglets du bas ---
+// Le « Profil » n'est pas un onglet : il s'ouvre depuis ton avatar (en haut à droite)
+// et la flèche « retour » ramène à l'onglet d'avant.
+let ongletAvantProfil = 'accueil';
 function montrerOnglet(nom) {
+  if (nom === 'profil' && ongletActuel !== 'profil') ongletAvantProfil = ongletActuel;
   ongletActuel = nom;
   for (const b of document.querySelectorAll('.onglets-bas button')) b.classList.toggle('actif', b.dataset.onglet === nom);
-  for (const v of ['accueil', 'parties', 'gaffes', 'profil']) $('vue-' + v).hidden = v !== nom;
+  for (const v of ['accueil', 'parties', 'gaffes', 'brillants', 'amis', 'profil']) $('vue-' + v).hidden = v !== nom;
   window.scrollTo(0, 0);
   if (nom === 'accueil') afficherMenu();
   if (nom === 'parties') afficherListe();
   if (nom === 'gaffes') afficherGaffes();
+  if (nom === 'brillants') afficherBrillants();
+  if (nom === 'amis') afficherAmis();
   if (nom === 'profil') afficherProfil();
 }
 for (const b of document.querySelectorAll('.onglets-bas button')) b.addEventListener('click', () => montrerOnglet(b.dataset.onglet));
-$('avatar-menu').addEventListener('click', () => montrerOnglet('profil'));
+for (const b of document.querySelectorAll('.bouton-profil')) b.addEventListener('click', () => montrerOnglet('profil'));
+$('retour-profil').addEventListener('click', () => montrerOnglet(ongletAvantProfil));
 
 // --- Changer de joueur chess.com ---
 async function choisirPseudo(nouveau) {
@@ -215,7 +227,8 @@ const SVG_FLECHE = '<svg class="fleche" viewBox="0 0 24 24" width="22" height="2
 
 async function afficherMenu() {
   $('nom-menu').textContent = nomAffiche() || 'Bienvenue';
-  $('avatar-menu').textContent = (nomAffiche()[0] || '?').toUpperCase();
+  // L'initiale de ton nom dans tous les avatars (le 1er nœud texte, pour garder la pastille).
+  for (const b of document.querySelectorAll('.bouton-profil')) b.firstChild.nodeValue = (nomAffiche()[0] || '?').toUpperCase();
   if ($('vue-accueil').hidden) return;
   const z = $('contenu-menu');
   if (!toutesParties.length) {
@@ -314,6 +327,7 @@ let progres = null;          // { texte, pct } pendant l'analyse
 
 async function ouvrirPartie(p) {
   modeEntrainement(false);
+  brillantOuvert = null;
   partie = p;
   const jeu = new Chess();
   jeu.loadPgn(p.pgn);
@@ -337,6 +351,7 @@ async function ouvrirPartie(p) {
 
 $('retour').addEventListener('click', () => {
   if (entrainement) { quitterEntrainement(); return; }
+  if (brillantOuvert) { quitterBrillant(); return; }
   arreterAnalyse();
   // Retour à l'onglet d'où l'on venait (menu, parties…), mis à jour.
   montrerEcran('appli');
@@ -463,6 +478,7 @@ function allerDansLigne(n, avecSon = false) {
   rafraichir();
 }
 function quitterLigne() {
+  if (apercu.brillant) { quitterBrillant(); return; }
   ply = apercu.retour.ply;
   variante = apercu.retour.variante;
   apercu = null;
@@ -627,6 +643,9 @@ function arreterAnalyse() {
 async function finaliserAnalyse(p, res) {
   if (!res || res.profondeur < reglages.profondeur) return;
   await rangerGaffes(p, res);
+  await rangerBrillants(p, res);
+  await rangerBilan(p, res);
+  publierStats();
   const { brut, ...sansBrut } = res; // les données brutes ne servent qu'à affiner : inutile en ligne
   sauverEnLigne('analyses', p.id, sansBrut, res.date);
 }
@@ -688,7 +707,10 @@ function rafraichirLigne() {
     movable: { color: entrainement ? undefined : trait, dests: coupsLegaux(fen) },
   });
   // Flèche ambrée : le prochain coup de la ligne.
-  cg.setAutoShapes(prochain ? [{ orig: prochain.from, dest: prochain.to, brush: 'blue' }] : []);
+  const formesLigne = prochain ? [{ orig: prochain.from, dest: prochain.to, brush: 'blue' }] : [];
+  // Coup brillant : la pastille « !! » sur la case d'arrivée une fois le coup joué.
+  if (a.brillant && a.pos === 1) formesLigne.push({ orig: dernier.to, customSvg: { html: badgeCase('brillant') } });
+  cg.setAutoShapes(formesLigne);
   afficherJoueurs();
   // Barre d'évaluation : le score de la ligne.
   const pct = a.score ? chancesGain(a.score) : 50;
@@ -701,16 +723,41 @@ function rafraichirLigne() {
     return k === a.pos - 1 ? `<b>${echapper(n + m.fr)}</b>` : echapper(n + m.fr);
   }).join(' ');
   const d = dernier ? decrireCoup(a.coups[a.pos - 2] ? a.coups[a.pos - 2].fen : a.fenDepart, dernier.uci, a.pos >= 2 ? a.coups[a.pos - 2] : null) : null;
+  if (a.brillant) { coachBrillant(a, dernier, d, morceaux); afficherBandeLigne(a); return; }
   $('coach').innerHTML =
     `<div class="coach-tete"><span class="coach-titre">${echapper(a.titre)}</span>${a.score ? `<span class="puce-eval ${chancesGain(a.score) < 50 ? 'noir' : ''}">${texteScore(a.score, true)}</span>` : ''}</div>` +
     `<div class="coach-ligne">${dernier ? `Coup ${a.pos}/${a.coups.length} : <b>${echapper(dernier.fr)}</b>${d && d.tags.length ? ' — ' + echapper(d.tags.slice(0, 2).join(', ')) : ''}` : 'Touche ▶ pour jouer la ligne coup par coup.'}</div>` +
     `<div class="coach-texte">${morceaux}</div>` +
     `<div class="coach-actions"><button class="vert" data-action="quitter-ligne">↩ Revenir à la partie</button></div>`;
-  // Bande des coups : ceux de la ligne (touche-les pour y aller).
+  afficherBandeLigne(a);
+}
+// Bande des coups : ceux de la ligne (touche-les pour y aller).
+function afficherBandeLigne(a) {
   const z = $('bande-coups');
-  z.innerHTML = a.coups.map((m, k) => `<button class="coup variante${k === a.pos - 1 ? ' courant' : ''}" data-ligne="${k + 1}">${echapper(m.fr)}</button>`).join('');
+  z.innerHTML = a.coups.map((m, k) => `<button class="coup variante${k === a.pos - 1 ? ' courant' : ''}" data-ligne="${k + 1}">${k === 0 && a.brillant ? iconeClasse('brillant', 15) : ''}${echapper(m.fr)}</button>`).join('');
   const cur = z.querySelector('.courant');
   z.scrollLeft = cur ? cur.offsetLeft - z.clientWidth / 2 + cur.clientWidth / 2 : 0;
+}
+
+// Coach d'un coup brillant : d'abord POURQUOI il est brillant, puis la ligne de Stockfish coup par coup.
+function coachBrillant(a, dernier, d, morceaux) {
+  const b = a.brillant;
+  const ex = a.explication || (a.explication = expliquerBrillant(b));
+  const actions = `<div class="coach-actions">${a.pos === 0
+      ? '<button class="vert" data-action="ligne-suivant">Jouer la ligne ▶</button>'
+      : '<button class="gris" data-action="ligne-debut">Explication</button>'}<button class="gris" data-action="voir-partie">Voir dans la partie</button></div>`;
+  if (a.pos === 0) {
+    $('coach').innerHTML =
+      `<div class="coach-tete">${iconeClasse('brillant', 26)}<span class="coach-titre">${echapper(ex.titre)}</span>${a.score ? `<span class="puce-eval ${chancesGain(a.score) < 50 ? 'noir' : ''}">${texteScore(a.score, true)}</span>` : ''}</div>` +
+      `<div class="coach-ligne multi">${echapper(ex.offre)}</div>` +
+      `<div class="coach-texte">${echapper(ex.raisons.join(' '))}</div>` + actions;
+  } else {
+    const titre = a.pos === 1 ? `Ton coup brillant : ${dernier.fr}` : `Ligne de Stockfish · ${a.pos}/${a.coups.length}`;
+    $('coach').innerHTML =
+      `<div class="coach-tete">${a.pos === 1 ? iconeClasse('brillant', 26) : ''}<span class="coach-titre">${echapper(titre)}</span></div>` +
+      `<div class="coach-ligne"><b>${echapper(dernier.fr)}</b>${d && d.tags.length ? ' — ' + echapper(d.tags.slice(0, 2).join(', ')) : ''}</div>` +
+      `<div class="coach-texte">${morceaux}</div>` + actions;
+  }
 }
 
 // Flèche verte du meilleur coup + pastille du type de coup sur la case d'arrivée.
@@ -826,6 +873,9 @@ $('coach').addEventListener('click', e => {
   else if (a === 'claude') demanderAClaude(c);
   else if (a === 'revenir') { variante = null; rafraichir(); }
   else if (a === 'quitter-ligne') quitterLigne();
+  else if (a === 'ligne-suivant') allerDansLigne(apercu.pos + 1, true);
+  else if (a === 'ligne-debut') allerDansLigne(0);
+  else if (a === 'voir-partie') voirBrillantDansPartie();
   else if (a === 'meilleur') {
     // On revient juste avant le coup et on joue le meilleur coup en « variante ».
     const m = versCoup(c.lignesAvant[0].pv[0]);
@@ -1093,14 +1143,22 @@ async function rangerGaffes(p, res) {
 }
 
 // Une seule fois (ou quand le réglage change) : extraire les gaffes des analyses déjà faites.
+// (Range aussi les coups brillants et les bilans pour le classement.)
 async function extraireToutesLesGaffes() {
-  if (!pseudo || localStorage.getItem('gaffes-extraites') === pseudo + reglages.erreursAussi) return;
+  const cle = pseudo + reglages.erreursAussi + '-v2';
+  if (!pseudo || localStorage.getItem('gaffes-extraites') === cle) return;
   for (const p of toutesParties) {
     const res = await lire('analyse:' + p.id);
-    if (res && res.profondeur >= Math.min(reglages.profondeur, 22)) await rangerGaffes(p, res);
+    if (res && res.profondeur >= Math.min(reglages.profondeur, 22)) {
+      await rangerGaffes(p, res);
+      await rangerBrillants(p, res);
+      await rangerBilan(p, res);
+    }
   }
-  try { localStorage.setItem('gaffes-extraites', pseudo + reglages.erreursAussi); } catch (e) {}
+  try { localStorage.setItem('gaffes-extraites', cle); } catch (e) {}
   afficherGaffes();
+  afficherBrillants();
+  publierStats();
 }
 
 async function toutesGaffes() {
@@ -1155,6 +1213,7 @@ async function afficherGaffes() {
 
 // --- L'entraînement (réutilise l'écran de partie) ---
 function modeEntrainement(oui) {
+  $('btn-bilan').style.visibility = '';   // (caché seulement pour un coup brillant)
   $('barre-entrainement').hidden = !oui;
   $('barre-partie').hidden = oui;
   $('graphe').hidden = oui;
@@ -1447,6 +1506,8 @@ async function synchroniser(manuelle = false) {
       }
     }
     await ecrire('resumes', resumes);
+    if (recues) { localStorage.removeItem('gaffes-extraites'); await extraireToutesLesGaffes(); }
+    publierStats();
     afficherListe();
     afficherGaffes();
     majEtat(`Synchronisé à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` +
@@ -1457,6 +1518,228 @@ async function synchroniser(manuelle = false) {
   } finally {
     synchroEnCours = false;
   }
+}
+
+// =====================================================================
+// 10. RUBRIQUE « COUPS BRILLANTS » : pourquoi c'est brillant + la ligne de Stockfish
+// =====================================================================
+let brillantOuvert = null; // le coup brillant affiché (ou null)
+
+// Après une analyse : range tes coups brillants (« brillant:<id> »).
+async function rangerBrillants(p, res) {
+  if (!pseudo) return;
+  const prefixe = 'brillant:' + cleSure(p.id) + '-';
+  const nouveaux = extraireBrillants(p, res, pseudo).map(b => ({ ...b, pseudo }));
+  const gardes = new Set(nouveaux.map(b => 'brillant:' + b.id));
+  // Une analyse plus précise peut changer d'avis : on retire ceux qui n'en sont plus.
+  for (const cle of await clesAvec(prefixe)) if (!gardes.has(cle)) await supprimer(cle);
+  for (const b of nouveaux) await ecrire('brillant:' + b.id, b);
+}
+
+async function tousBrillants() {
+  const liste = [];
+  for (const cle of await clesAvec('brillant:')) {
+    const b = await lire(cle);
+    if (b && (!pseudo || b.pseudo === pseudo)) liste.push(b);
+  }
+  return liste.sort((x, y) => (y.datePartie - x.datePartie) || (x.index - y.index));
+}
+
+const NOM_OFFERT = { n: 'cavalier', b: 'fou', r: 'tour', q: 'dame' };
+async function afficherBrillants() {
+  if ($('vue-brillants').hidden) return;
+  const bs = await tousBrillants();
+  if (!bs.length) {
+    $('resume-brillants').innerHTML = '';
+    $('liste-brillants').innerHTML = `<li class="vide">Aucun coup brillant pour l'instant.<br>Analyse tes parties : chaque sacrifice réussi sera rangé ici, avec l'explication et la ligne de Stockfish.</li>`;
+    return;
+  }
+  const parties = new Set(bs.map(b => b.partieId)).size;
+  const debutMois = new Date(); debutMois.setDate(1); debutMois.setHours(0, 0, 0, 0);
+  const ceMois = bs.filter(b => b.datePartie * 1000 >= debutMois.getTime()).length;
+  $('resume-brillants').innerHTML = `<div class="stats">
+    <div class="stat"><b class="chiffre-brillant">${bs.length}</b><span>Coups brillants</span></div>
+    <div class="stat"><b>${parties}</b><span>Parties</span></div>
+    <div class="stat"><b>${ceMois}</b><span>Ce mois-ci</span></div></div>`;
+  $('liste-brillants').innerHTML = bs.map(b => {
+    let offre = '';
+    try { const o = pieceOfferte(b.fen, b.uci); if (o) offre = ` · sacrifie ${o.type === 'q' ? 'la' : o.type === 'r' ? 'une' : 'un'} ${NOM_OFFERT[o.type]}`; } catch (e) {}
+    return `<li><button class="ligne-gaffe" data-id="${echapper(b.id)}">${iconeClasse('brillant', 28)}
+      <span><b>${echapper(b.numero)}</b> <small>contre ${echapper(b.adversaire)} (${echapper(b.eloAdversaire)}) · ${new Date(b.datePartie * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' })}${offre}</small></span>${SVG_FLECHE}</button></li>`;
+  }).join('');
+}
+$('liste-brillants').addEventListener('click', e => {
+  const b = e.target.closest('button[data-id]');
+  if (b) ouvrirBrillant(b.dataset.id);
+});
+
+// Ouvre un coup brillant : la position juste avant, l'explication, puis la ligne à rejouer.
+async function ouvrirBrillant(id) {
+  const b = await lire('brillant:' + id);
+  if (!b) return;
+  arreterAnalyse();
+  modeEntrainement(false);
+  brillantOuvert = b;
+  // Faux « objet partie » pour réutiliser l'affichage des joueurs.
+  const moi = { nom: nomAffiche() || 'Moi', elo: b.monElo }, adv = { nom: b.adversaire, elo: b.eloAdversaire };
+  partie = { id: b.partieId, blanc: b.couleur === 'w' ? moi : adv, noir: b.couleur === 'w' ? adv : moi };
+  historique = []; fens = [b.fen]; resultat = null; ply = 0; variante = null; progres = null;
+  orientation = b.couleur === 'w' ? 'white' : 'black';
+  montrerEcran('partie');
+  $('titre-partie').textContent = 'Coup brillant';
+  $('btn-bilan').style.visibility = 'hidden';
+  $('graphe').hidden = true;
+  if (!cg) creerEchiquier();
+  voirLigne(b.fen, b.ligne, 'Coup brillant', b.score ? versBlanc(b.score, b.fen) : null);
+  apercu.brillant = b;
+  rafraichir();
+  ajusterTaille();
+}
+
+function quitterBrillant() {
+  brillantOuvert = null;
+  apercu = null;
+  modeEntrainement(false);
+  montrerEcran('appli');
+  montrerOnglet(ongletActuel);
+}
+
+// « Voir dans la partie » : ouvre la vraie partie, juste après ton coup brillant.
+async function voirBrillantDansPartie() {
+  const b = brillantOuvert;
+  const p = b && toutesParties.find(x => String(x.id) === String(b.partieId));
+  if (!p) { toast('Cette partie n\'est plus dans ta liste.'); return; }
+  apercu = null;
+  await ouvrirPartie(p);
+  allerA(b.index + 1);
+}
+
+// =====================================================================
+// 11. AMIS ET CLASSEMENT
+// ---------------------------------------------------------------------
+// Chacun publie sur son compte une petite fiche : son nom, et ses moyennes
+// par période (semaine, mois, depuis toujours) calculées à partir de ses
+// parties analysées. On ajoute un ami avec son code ami (6 caractères).
+// =====================================================================
+let periodeAmis = 'semaine';
+let classementCharge = null; // { code, amis:[uid], joueurs:[{uid, nom, stats, moi}] }
+
+// Bilan léger de chaque partie analysée (jamais effacé) → statistiques.
+async function rangerBilan(p, res) {
+  const b = bilanPartie(p, res, pseudo);
+  if (!b) return;
+  const bilans = (await lire('bilans')) || {};
+  bilans[b.id] = { ...b, pseudo };
+  await ecrire('bilans', bilans);
+}
+async function mesStats() {
+  const bilans = Object.values((await lire('bilans')) || {}).filter(b => b.pseudo === pseudo);
+  return calculerStats(bilans);
+}
+// Publie tes chiffres sur ta fiche (si tu es connecté).
+async function publierStats() {
+  if (!utilisateurActuel() || !pseudo) return;
+  await publierJoueur({ nom: nomAffiche(), pseudo, stats: await mesStats() });
+}
+
+async function afficherAmis() {
+  const z = $('contenu-amis');
+  if (!comptesActifs()) {
+    z.innerHTML = `<div class="carte"><div class="grand">Bientôt disponible</div>
+      <div class="petit" style="margin-top:4px">Les amis et le classement ont besoin des comptes. Ils apparaîtront ici dès que les comptes seront activés.</div></div>`;
+    return;
+  }
+  if (!utilisateurActuel()) {
+    z.innerHTML = `<div class="carte"><div class="grand">Joue contre tes amis… au classement</div>
+      <div class="petit" style="margin-top:4px">Connecte-toi pour ajouter des amis et comparer vos gaffes, vos coups brillants et votre précision.</div>
+      <button class="principal" id="amis-connexion" style="width:100%;margin-top:12px">Se connecter ou créer un compte</button></div>`;
+    $('amis-connexion').addEventListener('click', () => ouvrirConnexion('compte'));
+    return;
+  }
+  if (!classementCharge) z.innerHTML = `<p class="info">Chargement du classement…</p>`;
+  try {
+    const moi = utilisateurActuel().uid;
+    const code = await monCodeAmi();
+    await publierStats();
+    const profil = (await lireProfil()) || {};
+    const amis = (profil.amis || []).filter(u => u !== moi);
+    const fiches = (await Promise.all(amis.map(lireJoueur))).filter(Boolean);
+    classementCharge = {
+      code, amis,
+      joueurs: [{ uid: moi, nom: nomAffiche() || 'Moi', stats: await mesStats(), moi: true }, ...fiches.map(f => ({ uid: f.uid, nom: f.nom || f.pseudo || '?', stats: f.stats }))],
+    };
+  } catch (e) {
+    z.innerHTML = `<div class="carte petit">Classement indisponible : ${echapper(e.message)}</div>`;
+    return;
+  }
+  rendreAmis();
+}
+
+const nfMoy = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function htmlClassement(titre, icone, cle, format, explication) {
+  const lignes = classementCharge.joueurs.map(j => ({ j, v: valeursClassement(j.stats, periodeAmis) }));
+  const avec = lignes.filter(l => l.v.parties > 0).sort((a, b) => b.v[cle] - a.v[cle]);
+  const sans = lignes.filter(l => !l.v.parties);
+  const ligne = (l, rang) => `<li class="ligne-classement${l.j.moi ? ' moi' : ''}">
+      <span class="rang">${rang ?? '–'}</span>
+      <span class="avatar-rond mini">${echapper((l.j.nom[0] || '?').toUpperCase())}</span>
+      <span class="qui"><b>${echapper(l.j.nom)}${l.j.moi ? ' (toi)' : ''}</b><small>${l.v.parties ? `${l.v.parties} partie${l.v.parties > 1 ? 's' : ''}` : 'aucune partie analysée'}</small></span>
+      <span class="valeur">${l.v.parties ? format(l.v[cle]) : '—'}</span></li>`;
+  return `<div class="carte carte-liste">
+    <div class="carte-titre"><span style="display:flex;align-items:center;gap:8px">${icone}${titre}</span><small>${explication}</small></div>
+    <ul class="liste-simple">${avec.map((l, i) => ligne(l, i + 1)).join('')}${sans.map(l => ligne(l, null)).join('')}</ul></div>`;
+}
+
+function rendreAmis() {
+  const c = classementCharge;
+  const z = $('contenu-amis');
+  const solo = c.amis.length === 0;
+  z.innerHTML = `
+    <div class="carte code-ami">
+      <div><div class="petit">Ton code ami</div><div class="code">${echapper(c.code)}</div></div>
+      <button class="secondaire" id="amis-partager">Partager</button>
+    </div>
+    <form class="carte ligne-pseudo" id="form-ami">
+      <input id="code-ami" class="champ" placeholder="Code de ton ami" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" aria-label="Code ami">
+      <button class="principal" type="submit">Ajouter</button>
+    </form>
+    ${solo ? '<p class="info">Ajoute un ami avec son code (il le trouve dans cet onglet), ou partage le tien.</p>' : ''}
+    <div class="segments" role="tablist">
+      ${[['semaine', 'Semaine'], ['mois', 'Mois'], ['tout', 'Toujours']].map(([k, n]) => `<button data-periode="${k}" class="${k === periodeAmis ? 'actif' : ''}">${n}</button>`).join('')}
+    </div>
+    ${htmlClassement('Meilleure précision', iconeClasse('meilleur', 22), 'precision', v => nf1.format(v), 'moyenne')}
+    ${htmlClassement('Le plus de brillants', iconeClasse('brillant', 22), 'brillants', v => nfMoy.format(v), 'par partie')}
+    ${htmlClassement('Le plus de gaffes', iconeClasse('gaffe', 22), 'gaffes', v => nfMoy.format(v), 'par partie')}
+    ${solo ? '' : `<p class="section-titre">Mes amis</p><ul class="liste-carte">${c.joueurs.filter(j => !j.moi).map(j => `<li class="ligne-ami">
+      <span class="avatar-rond mini">${echapper((j.nom[0] || '?').toUpperCase())}</span><b>${echapper(j.nom)}</b>
+      <button class="lien discret" data-retirer="${echapper(j.uid)}">Retirer</button></li>`).join('')}</ul>`}
+    <p class="note centre" style="margin:0 24px 24px">Seules les parties analysées dans l'appli comptent. Tes amis voient ton pseudo et tes moyennes, rien d'autre.</p>`;
+
+  for (const b of z.querySelectorAll('.segments button')) b.addEventListener('click', () => { periodeAmis = b.dataset.periode; rendreAmis(); });
+  $('amis-partager').addEventListener('click', async () => {
+    const texte = `Ajoute-moi sur Analyse d'échecs avec mon code ami : ${c.code}\n${location.origin}${location.pathname}`;
+    try { if (navigator.share) { await navigator.share({ title: 'Mon code ami', text: texte }); return; } } catch (e) { return; }
+    toast((await copier(texte)) ? 'Code copié : envoie-le à ton ami.' : 'Ton code : ' + c.code);
+  });
+  $('form-ami').addEventListener('submit', async e => {
+    e.preventDefault();
+    const saisie = $('code-ami').value;
+    $('code-ami').blur();
+    try {
+      const uid = await trouverParCode(saisie);
+      if (!uid) { toast('Code inconnu. Vérifie les 6 caractères.'); return; }
+      if (uid === utilisateurActuel().uid) { toast('C\'est ton propre code !'); return; }
+      if (c.amis.includes(uid)) { toast('Vous êtes déjà amis.'); return; }
+      await majProfil({ amis: [...c.amis, uid] });
+      const fiche = await lireJoueur(uid);
+      toast(`${fiche && fiche.nom ? fiche.nom : 'Ton ami'} a été ajouté.`);
+      afficherAmis();
+    } catch (err) { toast('Ajout impossible : ' + err.message); }
+  });
+  for (const b of z.querySelectorAll('[data-retirer]')) b.addEventListener('click', async () => {
+    await majProfil({ amis: c.amis.filter(u => u !== b.dataset.retirer) });
+    afficherAmis();
+  });
 }
 
 // =====================================================================
@@ -1514,7 +1797,8 @@ async function copier(texte) {
   // Comptes : la connexion est retrouvée toute seule si on s'était déjà connecté.
   const compteVerifie = new Promise(ok => surChangementCompte(() => ok()));
   surChangementCompte(u => {
-    $('pastille-compte').hidden = !u;
+    for (const x of document.querySelectorAll('.pastille-compte')) x.hidden = !u;
+    if (!$('vue-amis').hidden) afficherAmis();
     if (u) synchroniser();
     afficherCompte();
   });

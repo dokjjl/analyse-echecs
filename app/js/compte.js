@@ -102,3 +102,55 @@ export async function lireEnLigne(type, cle) {
   const d = s.data();
   return { id: d.id || cle, objet: JSON.parse(d.json), date: d.date };
 }
+
+// =====================================================================
+// AMIS ET CLASSEMENT
+// ---------------------------------------------------------------------
+//   joueurs/<uid>  → ta fiche publique : { nom, pseudo, code, stats, maj }
+//                    (lisible par les autres joueurs connectés : seulement
+//                    ton pseudo chess.com et tes moyennes, rien d'autre)
+//   codes/<CODE>   → { uid } : retrouver quelqu'un grâce à son code ami
+//   Ta liste d'amis reste PRIVÉE, dans ton profil : utilisateurs/<uid>.amis
+// =====================================================================
+const refJoueur = uid => fb.doc(db, 'joueurs', uid);
+const refCode = code => fb.doc(db, 'codes', code);
+
+// Met à jour ta fiche publique (nom, pseudo, statistiques…).
+export async function publierJoueur(champs) {
+  if (!utilisateur) return;
+  try { await fb.setDoc(refJoueur(utilisateur.uid), { ...champs, maj: Date.now() }, { merge: true }); }
+  catch (e) { console.warn('Fiche joueur non publiée', e); }
+}
+
+// La fiche publique d'un joueur (ou null).
+export async function lireJoueur(uid) {
+  try { const s = await fb.getDoc(refJoueur(uid)); return s.exists() ? { uid, ...s.data() } : null; }
+  catch (e) { return null; }
+}
+
+// Ton code ami (6 caractères faciles à lire). Créé la première fois.
+const LETTRES = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sans I, O, 0, 1 (trop faciles à confondre)
+export async function monCodeAmi() {
+  if (!utilisateur) return null;
+  const profil = (await lireProfil()) || {};
+  if (profil.code) return profil.code;
+  for (let essai = 0; essai < 5; essai++) {
+    let code = '';
+    for (let i = 0; i < 6; i++) code += LETTRES[Math.floor(Math.random() * LETTRES.length)];
+    const s = await fb.getDoc(refCode(code));
+    if (s.exists()) continue; // déjà pris : on en tire un autre
+    await fb.setDoc(refCode(code), { uid: utilisateur.uid });
+    await majProfil({ code });
+    await publierJoueur({ code });
+    return code;
+  }
+  throw new Error('Impossible de créer un code ami, réessaie.');
+}
+
+// Retrouve un joueur par son code ami → son identifiant (uid) ou null.
+export async function trouverParCode(code) {
+  const propre = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (propre.length !== 6) return null;
+  const s = await fb.getDoc(refCode(propre));
+  return s.exists() ? s.data().uid : null;
+}
