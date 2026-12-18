@@ -9,6 +9,8 @@
 //   5. Affichage (coach, joueurs, barre d'éval, graphe, bande des coups)
 //   6. Feuilles du bas : Bilan, Détails, Réglages
 //   7. « Demander à Claude », démarrage
+//   8. Rubrique « Mes gaffes » (entraînement)
+//   9. Comptes et sauvegarde en ligne
 // =====================================================================
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
@@ -21,6 +23,9 @@ import { decrireCoup, decrireSuite, coupNumerote, pourquoiMauvais, sanFr, versCo
 import { iconeClasse, badgeCase, iconeCadence } from './icones.js';
 import { dessinerGraphe } from './graphe.js';
 import { jouerSon, sonDuCoup, activerSons, sonsMemeEnSilencieux } from './sons.js';
+import { comptesActifs, initCompte, surChangementCompte, utilisateurActuel, creerCompte, connecter, deconnecter,
+         motDePasseOublie, lireProfil, majProfil, sauverEnLigne, supprimerEnLigne, lireEnLigne, cleSure } from './compte.js';
+import { extraireGaffes, fusionner, aRevoir, noterTentative, trier } from './gaffes.js';
 
 const $ = id => document.getElementById(id);
 const moteur = new Moteur();
@@ -30,7 +35,7 @@ moteur.surRedemarrage = () => toast('Stockfish s\'était bloqué : relancé auto
 // =====================================================================
 // 1. OUTILS ET RÉGLAGES
 // =====================================================================
-const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, silencieux: false, pieces: 'maestro' };
+const reglages = { profondeur: 22, cloud: true, tables: true, sons: true, silencieux: false, pieces: 'maestro', erreursAussi: false };
 try { Object.assign(reglages, JSON.parse(localStorage.getItem('reglages') || '{}')); } catch (e) {}
 function sauverReglages() { try { localStorage.setItem('reglages', JSON.stringify(reglages)); } catch (e) {} }
 activerSons(reglages.sons);
@@ -160,7 +165,7 @@ async function faireLeMenage() {
     liste.push({ cle, id: cle.slice('analyse:'.length), date: (a && a.date) || 0 });
   }
   liste.sort((x, y) => y.date - x.date);
-  for (const d of liste.slice(MAX_ANALYSES)) { await supprimer(d.cle); delete resumes[d.id]; }
+  for (const d of liste.slice(MAX_ANALYSES)) { await supprimer(d.cle); delete resumes[d.id]; supprimerEnLigne('analyses', d.id); }
   await ecrire('resumes', resumes);
 }
 
@@ -179,6 +184,7 @@ let numeroAnalyse = 0, analyseAnnulee = false;
 let progres = null;          // { texte, pct } pendant l'analyse
 
 async function ouvrirPartie(p) {
+  modeEntrainement(false);
   partie = p;
   const jeu = new Chess();
   jeu.loadPgn(p.pgn);
@@ -204,6 +210,7 @@ async function ouvrirPartie(p) {
 }
 
 $('retour').addEventListener('click', () => {
+  if (entrainement) { quitterEntrainement(); return; }
   arreterAnalyse();
   $('partie').hidden = true;
   $('accueil').hidden = false;
@@ -276,7 +283,7 @@ function ajusterTaille() {
   const col = document.querySelector('.colonne-jeu');
   const largeur = col.clientWidth - 16 - 12; // barre d'éval + marges
   const fixes = hauteur(document.querySelector('.barre-partie')) + hauteur($('joueur-haut')) + hauteur($('joueur-bas')) +
-    hauteur($('graphe')) + hauteur($('bande-coups')) + hauteur(document.querySelector('.barre-bas')) + 8 /* marges du coach */ + 4;
+    hauteur($('graphe')) + hauteur($('bande-coups')) + hauteur(document.querySelector('.barre-bas:not([hidden])')) + 8 /* marges du coach */ + 4;
   const dispo = window.innerHeight - fixes;
   // L'échiquier prend toute la largeur si possible, en laissant au moins COACH_MIN au coach.
   let taille = Math.min(largeur, dispo - COACH_MIN, 720);
@@ -346,6 +353,7 @@ function coupsLegaux(fen) {
 
 // ---------- Tu joues un coup sur l'échiquier ----------
 async function quandJeJoue(orig, dest) {
+  if (entrainement && !apercu) { if (entrainement.etat === 'attente') essaiEntrainement(orig, dest); return; }
   const fenAvant = fenActuelle();
   if (apercu) { ply = apercu.retour.ply; variante = { base: ply, coups: [] }; apercu = null; }
   const jeu = new Chess(fenAvant);
@@ -453,6 +461,7 @@ async function lancerAnalyse() {
     progres = null;
     clearInterval(lancerAnalyse.garde);
     rafraichir();
+    finaliserAnalyse(p, resultat);
   } catch (e) {
     if (numero === numeroAnalyse) {
       progres = null;
@@ -487,6 +496,14 @@ function arreterAnalyse() {
   progres = null;
 }
 
+// Analyse terminée : on range les gaffes du joueur et on sauvegarde en ligne (si connecté).
+async function finaliserAnalyse(p, res) {
+  if (!res || res.profondeur < reglages.profondeur) return;
+  await rangerGaffes(p, res);
+  const { brut, ...sansBrut } = res; // les données brutes ne servent qu'à affiner : inutile en ligne
+  sauverEnLigne('analyses', p.id, sansBrut, res.date);
+}
+
 async function sauverAnalyse(p, res) {
   await ecrire('analyse:' + p.id, res);
   resumes[p.id] = { w: res.resume.w.precision, b: res.resume.b.precision };
@@ -510,6 +527,7 @@ function rafraichir() {
   // Recalcule les tailles juste après l'affichage (le contenu peut changer de hauteur).
   if (!rafraichir.ajustement) rafraichir.ajustement = requestAnimationFrame(() => { rafraichir.ajustement = 0; ajusterTaille(); });
   if (apercu) { rafraichirLigne(); return; }
+  if (entrainement) { rafraichirEntrainement(); return; }
   const fen = fenActuelle();
   const jeu = new Chess(fen);
   const c = coupAffiche();
@@ -539,7 +557,7 @@ function rafraichirLigne() {
   cg.set({
     fen, orientation, turnColor: trait, check: jeu.inCheck(),
     lastMove: dernier ? [dernier.from, dernier.to] : undefined,
-    movable: { color: trait, dests: coupsLegaux(fen) },
+    movable: { color: entrainement ? undefined : trait, dests: coupsLegaux(fen) },
   });
   // Flèche bleue : le prochain coup de la ligne.
   cg.setAutoShapes(prochain ? [{ orig: prochain.from, dest: prochain.to, brush: 'blue' }] : []);
@@ -855,6 +873,7 @@ function ouvrirReglages() {
     <div class="reglage"><span>Profondeur de Stockfish</span><select id="r-prof">${options}</select></div>
     <div class="reglage"><span>Sons des pièces</span><input type="checkbox" id="r-sons" ${reglages.sons ? 'checked' : ''}></div>
     <div class="reglage"><span>Sons même en mode silencieux<br><small class="note">peut couper la musique d'une autre appli</small></span><input type="checkbox" id="r-silencieux" ${reglages.silencieux ? 'checked' : ''}></div>
+    <div class="reglage"><span>« Mes gaffes » : inclure aussi erreurs et occasions manquées</span><input type="checkbox" id="r-erreurs" ${reglages.erreursAussi ? 'checked' : ''}></div>
     <div class="reglage"><span>Analyse cloud Lichess</span><input type="checkbox" id="r-cloud" ${reglages.cloud ? 'checked' : ''}></div>
     <div class="reglage"><span>Tables de finales (≤ 7 pièces)</span><input type="checkbox" id="r-tables" ${reglages.tables ? 'checked' : ''}></div>
     <div class="reglage"><span>Pièces</span><span class="choix-pieces">${JEUX_PIECES.map(j => `<button data-jeu="${j}" class="${j === reglages.pieces ? 'actif' : ''}" aria-label="Pièces ${j}"></button>`).join('')}</span></div>
@@ -876,6 +895,7 @@ function ouvrirReglages() {
   $('r-prof').addEventListener('change', () => { reglages.profondeur = +$('r-prof').value; sauverReglages(); });
   $('r-sons').addEventListener('change', () => { reglages.sons = $('r-sons').checked; activerSons(reglages.sons); sauverReglages(); jouerSon('coup'); });
   $('r-silencieux').addEventListener('change', () => { reglages.silencieux = $('r-silencieux').checked; sonsMemeEnSilencieux(reglages.silencieux); sauverReglages(); jouerSon('coup'); });
+  $('r-erreurs').addEventListener('change', async () => { reglages.erreursAussi = $('r-erreurs').checked; sauverReglages(); localStorage.removeItem('gaffes-extraites'); await extraireToutesLesGaffes(); });
   $('r-cloud').addEventListener('change', () => { reglages.cloud = $('r-cloud').checked; sauverReglages(); });
   $('r-tables').addEventListener('change', () => { reglages.tables = $('r-tables').checked; sauverReglages(); });
   $('r-effacer').addEventListener('click', async () => {
@@ -886,6 +906,393 @@ function ouvrirReglages() {
   });
 }
 $('btn-reglages').addEventListener('click', ouvrirReglages);
+
+// =====================================================================
+// 8. RUBRIQUE « MES GAFFES » : rejouer les positions où tu as gaffé
+// =====================================================================
+const REUSSIS = ['brillant', 'tresbon', 'meilleur', 'excellent'];
+let entrainement = null; // { ids, pos, gaffe, essai, etat: 'attente'|'calcul'|'fini', compte, indice }
+
+// --- Onglets de l'accueil ---
+function montrerOnglet(nom) {
+  $('onglet-parties').classList.toggle('actif', nom === 'parties');
+  $('onglet-gaffes').classList.toggle('actif', nom === 'gaffes');
+  $('vue-parties').hidden = nom !== 'parties';
+  $('vue-gaffes').hidden = nom !== 'gaffes';
+  $('titre-accueil').textContent = nom === 'parties' ? 'Mes parties' : 'Mes gaffes';
+  if (nom === 'gaffes') afficherGaffes();
+}
+$('onglet-parties').addEventListener('click', () => montrerOnglet('parties'));
+$('onglet-gaffes').addEventListener('click', () => montrerOnglet('gaffes'));
+
+// --- Enregistrer les gaffes d'une partie analysée ---
+async function sauverGaffe(g) {
+  await ecrire('gaffe:' + g.id, g);
+  sauverEnLigne('gaffes', g.id, g, g.maj);
+}
+
+async function rangerGaffes(p, res) {
+  if (!pseudo) return;
+  const nouvelles = extraireGaffes(p, res, pseudo, reglages.erreursAussi).map(g => ({ ...g, pseudo }));
+  const prefixe = 'gaffe:' + cleSure(p.id) + '-';
+  const anciennes = await clesAvec(prefixe);
+  const gardees = new Set(nouvelles.map(g => 'gaffe:' + g.id));
+  // Une analyse plus précise peut changer d'avis : on retire les gaffes qui n'en sont plus.
+  for (const cle of anciennes) if (!gardees.has(cle)) { await supprimer(cle); supprimerEnLigne('gaffes', cle.slice(6)); }
+  for (const g of nouvelles) {
+    const ancienne = await lire('gaffe:' + g.id);
+    // On ne réécrit que si c'est nouveau (sinon on garde le suivi d'entraînement tel quel).
+    if (!ancienne) await sauverGaffe(g);
+    else if (ancienne.meilleur !== g.meilleur || ancienne.classe !== g.classe) await sauverGaffe(fusionner(ancienne, g));
+  }
+  afficherGaffes();
+}
+
+// Une seule fois (ou quand le réglage change) : extraire les gaffes des analyses déjà faites.
+async function extraireToutesLesGaffes() {
+  if (!pseudo || localStorage.getItem('gaffes-extraites') === pseudo + reglages.erreursAussi) return;
+  for (const p of toutesParties) {
+    const res = await lire('analyse:' + p.id);
+    if (res && res.profondeur >= Math.min(reglages.profondeur, 22)) await rangerGaffes(p, res);
+  }
+  try { localStorage.setItem('gaffes-extraites', pseudo + reglages.erreursAussi); } catch (e) {}
+  afficherGaffes();
+}
+
+async function toutesGaffes() {
+  const liste = [];
+  for (const cle of await clesAvec('gaffe:')) {
+    const g = await lire(cle);
+    if (g && (!pseudo || !g.pseudo || g.pseudo === pseudo)) liste.push(g);
+  }
+  return trier(liste);
+}
+
+// --- Liste des gaffes ---
+async function afficherGaffes() {
+  const gs = await toutesGaffes();
+  const nbRevoir = gs.filter(aRevoir).length;
+  const nbApprises = gs.filter(g => g.apprise).length;
+  $('nb-gaffes').hidden = nbRevoir === 0;
+  $('nb-gaffes').textContent = nbRevoir;
+  if ($('vue-gaffes').hidden) return;
+  if (!gs.length) {
+    $('resume-gaffes').innerHTML = '';
+    $('liste-gaffes').innerHTML = `<li class="vide">Aucune gaffe pour l'instant.<br>Analyse tes parties : chaque gaffe que tu fais sera rangée ici pour que tu puisses la rejouer.</li>`;
+    return;
+  }
+  $('resume-gaffes').innerHTML = `
+    <div class="chiffres-gaffes">
+      <div class="chiffre"><b>${gs.length}</b><span>gaffes</span></div>
+      <div class="chiffre"><b style="color:#ff9b8f">${nbRevoir}</b><span>à revoir</span></div>
+      <div class="chiffre"><b style="color:#a8d672">${nbApprises}</b><span>apprises</span></div>
+    </div>
+    <button class="vert" id="btn-entrainer">${nbRevoir ? `S'entraîner (${nbRevoir} à revoir)` : 'Revoir toutes mes gaffes'}</button>`;
+  $('btn-entrainer').addEventListener('click', () => {
+    const ids = (nbRevoir ? gs.filter(aRevoir) : gs).map(g => g.id);
+    ouvrirEntrainement(ids, 0);
+  });
+  const maintenant = Date.now();
+  $('liste-gaffes').innerHTML = gs.map((g, k) => {
+    let etat;
+    if (g.apprise) etat = '<span class="etat-gaffe apprise">Apprise</span>';
+    else if (aRevoir(g)) etat = '<span class="etat-gaffe revoir">À revoir</span>';
+    else etat = `<span class="etat-gaffe plustard">Dans ${Math.max(1, Math.round((g.prochaine - maintenant) / 86400000))} j</span>`;
+    const date = new Date(g.datePartie * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+    return `<li><button class="ligne-gaffe" data-k="${k}">${iconeClasse(g.classe, 24)}
+      <span><b>${echapper(g.numero)}</b> <small>contre ${echapper(g.adversaire)} (${echapper(g.eloAdversaire)}) · ${date} · ${g.reussites || 0}/${g.essais || 0} réussi${(g.reussites || 0) > 1 ? 's' : ''}</small></span>${etat}</button></li>`;
+  }).join('');
+  $('liste-gaffes').onclick = e => {
+    const b = e.target.closest('.ligne-gaffe');
+    if (b) ouvrirEntrainement(gs.map(g => g.id), +b.dataset.k);
+  };
+}
+
+// --- L'entraînement (réutilise l'écran de partie) ---
+function modeEntrainement(oui) {
+  $('barre-entrainement').hidden = !oui;
+  $('barre-partie').hidden = oui;
+  $('graphe').hidden = oui;
+  if (!oui) entrainement = null;
+}
+
+async function ouvrirEntrainement(ids, depart) {
+  arreterAnalyse();
+  entrainement = { ids, pos: depart };
+  modeEntrainement(true);
+  $('accueil').hidden = true;
+  $('partie').hidden = false;
+  document.documentElement.classList.add('fixe');
+  if (!cg) creerEchiquier();
+  await chargerExercice(depart);
+  ajusterTaille();
+}
+
+async function chargerExercice(k) {
+  const e = entrainement;
+  const g = await lire('gaffe:' + e.ids[k]);
+  if (!g) return quitterEntrainement();
+  Object.assign(e, { pos: k, gaffe: g, essai: null, etat: 'attente', compte: false, indice: false });
+  // Faux « objet partie » pour réutiliser l'affichage des joueurs.
+  const moi = { nom: pseudo || 'Moi', elo: g.monElo }, adv = { nom: g.adversaire, elo: g.eloAdversaire };
+  partie = { id: g.partieId, blanc: g.couleur === 'w' ? moi : adv, noir: g.couleur === 'w' ? adv : moi };
+  historique = []; fens = [g.fen]; resultat = null; ply = 0; variante = null; apercu = null; progres = null;
+  orientation = g.couleur === 'w' ? 'white' : 'black';
+  $('titre-partie').textContent = `Mes gaffes · ${k + 1}/${e.ids.length}`;
+  rafraichir();
+}
+
+function quitterEntrainement() {
+  modeEntrainement(false);
+  apercu = null;
+  $('partie').hidden = true;
+  $('accueil').hidden = false;
+  document.documentElement.classList.remove('fixe');
+  montrerOnglet('gaffes');
+}
+
+function rafraichirEntrainement() {
+  const e = entrainement, g = e.gaffe;
+  if (!g) return;
+  const fen = e.essai ? e.essai.fen : g.fen;
+  const jeu = new Chess(fen);
+  const trait = jeu.turn() === 'w' ? 'white' : 'black';
+  const maCouleur = g.couleur === 'w' ? 'white' : 'black';
+  cg.set({
+    fen, orientation, turnColor: trait, check: jeu.inCheck(),
+    lastMove: e.essai ? [e.essai.from, e.essai.to] : undefined,
+    movable: { color: e.etat === 'attente' ? maCouleur : undefined, dests: e.etat === 'attente' ? coupsLegaux(fen) : new Map() },
+  });
+  // Formes : indice (cercle sur la pièce à jouer), puis pastille + flèche du meilleur coup.
+  const formesEnt = [];
+  if (e.etat === 'attente' && e.indice) formesEnt.push({ orig: g.meilleur.slice(0, 2), brush: 'green' });
+  if (e.etat === 'fini' && e.essai.classe) {
+    formesEnt.push({ orig: e.essai.to, customSvg: { html: badgeCase(e.essai.classe) } });
+    if (!e.essai.reussi) formesEnt.push({ orig: g.meilleur.slice(0, 2), dest: g.meilleur.slice(2, 4), brush: 'meilleur' });
+  }
+  cg.setAutoShapes(formesEnt);
+  afficherJoueurs();
+  $('barre-eval').classList.toggle('retournee', orientation === 'black');
+  // Barre d'évaluation : cachée tant que tu n'as pas joué (sinon c'est un indice !).
+  const s = e.etat === 'fini' ? e.essai.evalBlanc : null;
+  $('eval-blanc').style.height = (s ? chancesGain(s) : 50) + '%';
+  $('eval-texte').textContent = s ? texteScore(s, true).replace('+', '') : '';
+  afficherCoachEntrainement();
+  // Bande du bas : où on en est.
+  const date = new Date(g.datePartie * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  $('bande-coups').innerHTML = `<span class="num">Exercice ${e.pos + 1}/${e.ids.length} · contre ${echapper(g.adversaire)} · ${date} · série ${g.serie || 0}/3</span>`;
+  $('ent-indice').disabled = e.etat !== 'attente' || e.indice;
+  $('ent-reessayer').disabled = e.etat !== 'fini';
+  $('ent-suivante').innerHTML = e.pos + 1 < e.ids.length
+    ? 'Suivante <svg viewBox="0 0 24 24" width="20" height="20"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    : 'Terminer';
+}
+
+function afficherCoachEntrainement() {
+  const e = entrainement, g = e.gaffe, z = $('coach');
+  const camp = g.fen.split(' ')[1] === 'w' ? 'Blancs' : 'Noirs';
+  z.classList.toggle('reussi', e.etat === 'fini' && e.essai.reussi);
+  z.classList.toggle('rate', e.etat === 'fini' && !e.essai.reussi);
+  if (e.etat === 'attente') {
+    const piece = new Chess(g.fen).get(g.meilleur.slice(0, 2));
+    const nomPiece = piece ? { p: 'un pion', n: 'un cavalier', b: 'un fou', r: 'une tour', q: 'ta dame', k: 'ton roi' }[piece.type] : '';
+    z.innerHTML =
+      `<div class="coach-tete">${iconeClasse(g.classe, 26)}<span class="coach-titre">À toi de jouer (${camp})</span></div>` +
+      `<div class="coach-ligne">Dans ta partie : <b style="color:${CLASSES[g.classe].couleur}">${echapper(g.numero)}</b> (${CLASSES[g.classe].nom.toLowerCase()})</div>` +
+      `<div class="coach-texte">${e.indice ? `Indice : le bon coup se joue avec ${nomPiece} (cerclé en vert).` : 'Trouve un meilleur coup que celui de la partie.'}</div>`;
+    return;
+  }
+  if (e.etat === 'calcul') {
+    z.innerHTML = `<div class="coach-tete"><span class="coach-titre">${echapper(e.essai.fr)}…</span></div><div class="coach-ligne">Stockfish vérifie ton coup…</div>`;
+    return;
+  }
+  const es = e.essai;
+  if (!es.classe) { z.innerHTML = `<div class="coach-tete"><span class="coach-titre">Impossible de vérifier ce coup</span></div><div class="coach-texte">Réessaie dans un instant.</div>`; return; }
+  const memeGaffe = es.uci === g.coupJoue;
+  const meilleurFr = sanFr(new Chess(g.fen).move(versCoup(g.meilleur)).san);
+  let titre, ligne, texte = '';
+  if (es.reussi) {
+    titre = `Bravo ! ${es.fr} ${PHRASES[es.classe]}`;
+    ligne = es.uci === g.meilleur ? `C'est exactement le coup de Stockfish.` : `Stockfish préférait <b>${echapper(meilleurFr)}</b>, mais ton coup est aussi bon.`;
+    texte = !es.premier ? 'Bien ! Comme ce n\'était pas ton premier essai, elle reviendra : il faudra la trouver du premier coup.'
+      : g.apprise ? 'Gaffe apprise : tu l\'as réussie 3 fois de suite.'
+      : `Série : ${g.serie}/3. Elle reviendra dans quelques jours pour vérifier que c'est acquis.`;
+  } else {
+    titre = memeGaffe ? 'Encore la même gaffe…' : `${es.fr} ${PHRASES[es.classe]}`;
+    const d = decrireCoup(g.fen, g.meilleur);
+    ligne = `Meilleur : <b>${echapper(meilleurFr)}</b>${d.tags.length ? ' — ' + echapper(d.tags[0]) : ''}`;
+    texte = pourquoiMauvais(g.fen, es.uci, es.lignesApres || []).join(' ') || 'Regarde la solution, puis réessaie.';
+  }
+  z.innerHTML =
+    `<div class="coach-tete">${iconeClasse(es.classe, 26)}<span class="coach-titre">${echapper(titre)}</span>` +
+    (es.evalBlanc ? `<span class="puce-eval ${chancesGain(es.evalBlanc) < 50 ? 'noir' : ''}">${texteScore(es.evalBlanc, true)}</span>` : '') + `</div>` +
+    `<div class="coach-ligne">${ligne}</div><div class="coach-texte">${echapper(texte)}</div>`;
+}
+
+// Tu joues un coup pendant l'exercice.
+async function essaiEntrainement(orig, dest) {
+  const e = entrainement, g = e.gaffe;
+  const jeu = new Chess(g.fen);
+  const p = jeu.get(orig);
+  const m = jeu.move({ from: orig, to: dest, promotion: p && p.type === 'p' && (dest[1] === '8' || dest[1] === '1') ? 'q' : undefined });
+  sonDuCoup(m);
+  const uci = uciDe(m);
+  e.essai = { uci, san: m.san, fr: sanFr(m.san), fen: jeu.fen(), from: m.from, to: m.to };
+  e.etat = 'calcul';
+  rafraichir();
+  try {
+    if (uci === g.meilleur) {
+      // Le coup de Stockfish : réponse immédiate.
+      Object.assign(e.essai, { classe: 'meilleur', evalBlanc: versBlanc(g.lignes[0].score, g.fen) });
+    } else if (uci === g.coupJoue) {
+      // La même gaffe que dans la partie.
+      Object.assign(e.essai, { classe: g.classe, lignesApres: g.lignesApres });
+    } else {
+      const ctx = { moteur, profondeur: Math.min(reglages.profondeur, 18), cloud: reglages.cloud, tables: reglages.tables, prioritaire: true };
+      const avant = await evaluerPosition(g.fen, uci, ctx);
+      const c = classerCoup({ fenAvant: g.fen, uci, lignes: avant.lignes, joue: avant.joue, elo: g.monElo, theorie: false });
+      Object.assign(e.essai, { classe: c.classe, evalBlanc: versBlanc(avant.joue.score, g.fen) });
+      if (!REUSSIS.includes(c.classe)) e.essai.lignesApres = (await evaluerPosition(e.essai.fen, null, ctx)).lignes;
+    }
+  } catch (err) { e.essai.classe = null; }
+  if (entrainement !== e || !e.essai || e.essai.uci !== uci) return; // on a changé d'exercice entre-temps
+  e.essai.reussi = REUSSIS.includes(e.essai.classe);
+  e.etat = 'fini';
+  // Seul le 1er essai compte pour la révision (sinon on pourrait tricher en réessayant).
+  e.essai.premier = !e.compte;
+  if (!e.compte && e.essai.classe) { e.compte = true; noterTentative(g, e.essai.reussi); await sauverGaffe(g); afficherGaffes(); }
+  if (e.essai.reussi) setTimeout(() => jouerSon('fin'), 200);
+  rafraichir();
+}
+
+$('ent-indice').addEventListener('click', () => { if (entrainement) { entrainement.indice = true; rafraichir(); } });
+$('ent-reessayer').addEventListener('click', () => {
+  if (!entrainement) return;
+  Object.assign(entrainement, { essai: null, etat: 'attente' });
+  apercu = null;
+  rafraichir();
+});
+$('ent-solution').addEventListener('click', async () => {
+  const e = entrainement;
+  if (!e) return;
+  const g = e.gaffe;
+  // Regarder la solution avant d'avoir essayé = exercice raté.
+  if (!e.compte) { e.compte = true; noterTentative(g, false); await sauverGaffe(g); afficherGaffes(); }
+  voirLigne(g.fen, g.lignes[0].pv, 'Solution', versBlanc(g.lignes[0].score, g.fen));
+});
+$('ent-suivante').addEventListener('click', () => {
+  const e = entrainement;
+  if (!e) return;
+  apercu = null;
+  if (e.pos + 1 < e.ids.length) chargerExercice(e.pos + 1);
+  else { toast('Série terminée. Bien joué !'); quitterEntrainement(); }
+});
+
+// =====================================================================
+// 9. COMPTES ET SAUVEGARDE EN LIGNE
+// =====================================================================
+function ouvrirCompte() {
+  if (!comptesActifs()) {
+    ouvrirFeuille('Mon compte', `<p class="note" style="font-size:14px">Les comptes ne sont pas encore activés pour cette appli : il faut d'abord brancher le projet Firebase (voir LISEZ-MOI). En attendant, tout reste enregistré sur ce téléphone.</p>`);
+    return;
+  }
+  const u = utilisateurActuel();
+  if (u) {
+    ouvrirFeuille('Mon compte', `
+      <div class="encadre"><p>Connecté avec <b>${echapper(u.email)}</b></p>
+      <p class="note" id="etat-synchro">${echapper(etatSynchro)}</p></div>
+      <div class="form-compte"><div class="boutons-compte">
+        <button class="vert" id="c-synchro">Synchroniser maintenant</button>
+        <button class="gris" id="c-deconnexion">Se déconnecter</button>
+      </div></div>
+      <p class="note">Tes analyses terminées et tes gaffes sont sauvegardées sur ton compte : tu les retrouves sur tous tes appareils.</p>`);
+    $('c-synchro').addEventListener('click', () => synchroniser(true));
+    $('c-deconnexion').addEventListener('click', async () => { await deconnecter(); toast('Déconnecté. Tes données restent sur ce téléphone.'); ouvrirCompte(); });
+    return;
+  }
+  ouvrirFeuille('Mon compte', `
+    <form class="form-compte" id="form-compte" novalidate>
+      <p class="note" style="margin-top:0">Crée un compte pour sauvegarder tes analyses et tes gaffes, et les retrouver sur tous tes appareils.</p>
+      <label for="c-email">E-mail</label>
+      <input id="c-email" type="email" autocomplete="username" autocapitalize="none" required>
+      <label for="c-mdp">Mot de passe (6 caractères minimum)</label>
+      <input id="c-mdp" type="password" autocomplete="current-password" required>
+      <p class="erreur" id="c-erreur"></p>
+      <div class="boutons-compte">
+        <button class="vert" type="submit">Se connecter</button>
+        <button class="gris" type="button" id="c-creer">Créer un compte</button>
+        <button class="lien-bouton" type="button" id="c-oubli">Mot de passe oublié ?</button>
+      </div>
+    </form>`);
+  const action = async (f, message) => {
+    $('c-erreur').textContent = '';
+    try { await f($('c-email').value, $('c-mdp').value); if (message) toast(message); }
+    catch (err) { $('c-erreur').textContent = err.message; }
+  };
+  $('form-compte').addEventListener('submit', ev => { ev.preventDefault(); action(connecter, 'Connecté !'); });
+  $('c-creer').addEventListener('click', () => { $('c-mdp').setAttribute('autocomplete', 'new-password'); action(creerCompte, 'Compte créé, bienvenue !'); });
+  $('c-oubli').addEventListener('click', () => action(email => motDePasseOublie(email), 'E-mail de réinitialisation envoyé.'));
+}
+$('btn-compte').addEventListener('click', ouvrirCompte);
+
+// Synchronisation : on compare la liste en ligne (dans le profil) avec ce qu'il y a
+// sur le téléphone ; on télécharge ce qui manque, on envoie ce qui n'est pas en ligne.
+let etatSynchro = '', synchroEnCours = false;
+async function synchroniser(manuelle = false) {
+  if (!utilisateurActuel() || synchroEnCours) return;
+  synchroEnCours = true;
+  const majEtat = t => { etatSynchro = t; const z = $('etat-synchro'); if (z) z.textContent = t; };
+  majEtat('Synchronisation…');
+  try {
+    const profil = (await lireProfil()) || {};
+    // Pseudo chess.com : retrouvé depuis le compte sur un nouvel appareil.
+    if (profil.pseudo && !pseudo) {
+      pseudo = profil.pseudo;
+      $('pseudo').value = pseudo;
+      await ecrire('dernier-pseudo', pseudo);
+      toutesParties = await partiesEnMemoire(pseudo);
+      afficherListe();
+    } else if (pseudo && profil.pseudo !== pseudo) await majProfil({ pseudo });
+
+    let recues = 0, envoyees = 0;
+    for (const [type, prefixe, dateDe] of [['analyses', 'analyse:', o => o.date || 0], ['gaffes', 'gaffe:', o => o.maj || 0]]) {
+      const enLigne = profil[type] || {};
+      const locales = {};
+      for (const cle of await clesAvec(prefixe)) {
+        const o = await lire(cle);
+        if (o) locales[cleSure(cle.slice(prefixe.length))] = { id: cle.slice(prefixe.length), o };
+      }
+      // 1) Télécharger ce qui manque ici (ou qui est plus récent en ligne).
+      for (const [cle, date] of Object.entries(enLigne)) {
+        const loc = locales[cle];
+        if (loc && dateDe(loc.o) >= date) continue;
+        const r = await lireEnLigne(type, cle);
+        if (!r) continue;
+        await ecrire(prefixe + r.id, r.objet);
+        if (type === 'analyses') resumes[r.id] = { w: r.objet.resume.w.precision, b: r.objet.resume.b.precision };
+        recues++;
+      }
+      // 2) Envoyer ce qui n'est pas en ligne (analyses terminées seulement).
+      for (const [cle, loc] of Object.entries(locales)) {
+        if (type === 'analyses' && loc.o.profondeur < reglages.profondeur) continue;
+        if (cle in enLigne && enLigne[cle] >= dateDe(loc.o)) continue;
+        const objet = type === 'analyses' ? (({ brut, ...reste }) => reste)(loc.o) : loc.o;
+        await sauverEnLigne(type, loc.id, objet, dateDe(loc.o));
+        envoyees++;
+      }
+    }
+    await ecrire('resumes', resumes);
+    afficherListe();
+    afficherGaffes();
+    majEtat(`Synchronisé à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` +
+      (recues || envoyees ? ` · ${recues} reçu${recues > 1 ? 's' : ''}, ${envoyees} envoyé${envoyees > 1 ? 's' : ''}` : ''));
+    if (manuelle) toast('Synchronisation terminée.');
+  } catch (e) {
+    majEtat('Synchronisation impossible : ' + e.message);
+  } finally {
+    synchroEnCours = false;
+  }
+}
 
 // =====================================================================
 // 7. « DEMANDER À CLAUDE » ET DÉMARRAGE
@@ -936,9 +1343,18 @@ async function copier(texte) {
     toutesParties = await partiesEnMemoire(dernier);
     if (toutesParties.length) $('etat-recup').textContent = `${toutesParties.length} parties en mémoire · « Récupérer » ajoute les nouvelles.`;
     afficherListe();
-    faireLeMenage();
+    await faireLeMenage();
+    await extraireToutesLesGaffes();
   }
+  afficherGaffes();
   moteur.demarrer().catch(e => console.warn('Stockfish', e));
+  // Comptes : la connexion est retrouvée toute seule si on s'était déjà connecté.
+  surChangementCompte(u => {
+    $('pastille-compte').hidden = !u;
+    if (u) synchroniser();
+    if (!$('voile').hidden && $('feuille-titre').textContent === 'Mon compte') ouvrirCompte();
+  });
+  initCompte();
 })();
 
 // Service worker : hors ligne + multi-cœur (voir sw.js).

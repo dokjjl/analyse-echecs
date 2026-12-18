@@ -26,12 +26,23 @@
 <section id="accueil">
   <header class="barre">
     <span class="logo piece-wN" aria-hidden="true"></span>
-    <h1>Mes parties</h1>
+    <h1 id="titre-accueil">Mes parties</h1>
+    <button id="btn-compte" class="bouton-icone" aria-label="Mon compte">
+      <svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="8.5" r="4" fill="currentColor"/><path d="M4 20.5c1.2-4 4.4-6 8-6s6.8 2 8 6z" fill="currentColor"/></svg>
+      <span id="pastille-compte" class="pastille-compte" hidden></span>
+    </button>
     <button id="btn-reglages" class="bouton-icone" aria-label="Réglages">
       <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 000-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 00-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 00-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 000 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 001.7 1L11 21h4l.4-2.9a7.4 7.4 0 001.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z"/></svg>
     </button>
   </header>
 
+  <!-- Onglets : Parties / Mes gaffes -->
+  <div class="onglets" role="tablist">
+    <button id="onglet-parties" class="actif" role="tab">Parties</button>
+    <button id="onglet-gaffes" role="tab">Mes gaffes <span id="nb-gaffes" class="compteur" hidden></span></button>
+  </div>
+
+  <div id="vue-parties">
   <form id="form-pseudo" class="recherche-pseudo">
     <input id="pseudo" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Pseudo chess.com" required aria-label="Pseudo chess.com">
     <button class="vert" type="submit">Récupérer</button>
@@ -49,6 +60,13 @@
   <input id="recherche" class="champ-recherche" placeholder="Chercher un adversaire…" hidden aria-label="Chercher un adversaire">
   <ul id="liste-parties"></ul>
   <button id="plus" class="gris large" hidden>Afficher plus</button>
+  </div>
+
+  <!-- Rubrique « Mes gaffes » : rejouer les positions où tu as gaffé -->
+  <div id="vue-gaffes" hidden>
+    <div id="resume-gaffes" class="resume-gaffes"></div>
+    <ul id="liste-gaffes"></ul>
+  </div>
 </section>
 
 <!-- ================= ÉCRAN 2 : bilan d'une partie ================= -->
@@ -83,7 +101,15 @@
     <aside id="panneau-droit" class="panneau-droit"></aside>
   </div>
 
-  <nav class="barre-bas">
+  <!-- Barre du bas en mode entraînement (Mes gaffes) -->
+  <nav id="barre-entrainement" class="barre-bas barre-entrainement" hidden>
+    <button id="ent-indice" class="nav-texte"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9V16h7v-2.1A6 6 0 0012 3z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></svg><span>Indice</span></button>
+    <button id="ent-solution" class="nav-texte"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg><span>Solution</span></button>
+    <button id="ent-reessayer" class="nav-texte"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Réessayer</span></button>
+    <button id="ent-suivante" class="nav-gros nav-suivante">Suivante <svg viewBox="0 0 24 24" width="20" height="20"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </nav>
+
+  <nav class="barre-bas" id="barre-partie">
     <button id="btn-bilan" class="nav-texte" aria-label="Bilan de la partie">
       <svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 20V10M12 20V4M19 20v-7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
       <span>Bilan</span>

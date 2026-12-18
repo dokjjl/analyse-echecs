@@ -37,3 +37,18 @@ Organisation des fichiers
    moteur/                   Stockfish 19 WebAssembly (GPL-3)
    donnees/ouvertures.json   noms d'ouvertures (lichess-org/chess-openings)
    sw.js, _headers           hors ligne + multi-cœur
+
+Rubrique « Mes gaffes »
+   Après chaque analyse, tes gaffes sont rangées dans l'onglet « Mes gaffes ».
+   Rejoue la position : l'appli te dit si tu as trouvé le bon coup ou refait la
+   gaffe. Une gaffe réussie 3 fois de suite (à quelques jours d'intervalle) est
+   « apprise ». Réglage ⚙︎ : inclure aussi les erreurs et occasions manquées.
+
+Comptes (sauvegarde en ligne) — à activer une seule fois
+   1. https://console.firebase.google.com → Créer un projet (gratuit, sans Analytics).
+   2. Build → Authentication → Commencer → Adresse e-mail/Mot de passe → Activer.
+   3. Build → Firestore Database → Créer une base (région europe-west) →
+      onglet Règles : coller le contenu de firestore.rules → Publier.
+   4. Paramètres du projet → Vos applications → </> (Web) → copier l'objet
+      firebaseConfig dans js/config-firebase.js (à la place de null).
+   5. Redéposer le dossier sur Netlify.
