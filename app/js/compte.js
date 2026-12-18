@@ -23,17 +23,39 @@ export const utilisateurActuel = () => utilisateur;
 export const surChangementCompte = f => ecouteurs.push(f);
 
 // Démarre Firebase (seulement si la configuration est remplie).
-export async function initCompte() {
-  if (!CONFIG_FIREBASE) return;
-  try {
-    fb = await import('../lib/firebase.js');
-    const app = fb.initializeApp(CONFIG_FIREBASE);
-    // On garde la connexion dans le téléphone : pas besoin de se reconnecter.
-    auth = fb.initializeAuth(app, { persistence: [fb.indexedDBLocalPersistence, fb.browserLocalPersistence] });
-    db = fb.getFirestore(app);
-    fb.onAuthStateChanged(auth, u => { utilisateur = u; for (const f of ecouteurs) f(u); });
-  } catch (e) {
-    console.warn('Firebase indisponible :', e);
+// Le module (250 Ko) peut mettre quelques secondes à arriver juste après une mise à jour :
+// initCompte() renvoie toujours la même « promesse », que les boutons attendent (voir pret()).
+// En cas d'échec, on retient la cause et on pourra réessayer.
+let demarrage = null, erreurDemarrage = null, appFb = null;
+export function initCompte() {
+  if (!CONFIG_FIREBASE) return Promise.resolve();
+  if (!demarrage) demarrage = (async () => {
+    try {
+      fb = await import('../lib/firebase.js');
+      if (!appFb) appFb = fb.initializeApp(CONFIG_FIREBASE);
+      const app = appFb;
+      // On garde la connexion dans le téléphone : pas besoin de se reconnecter.
+      auth = fb.initializeAuth(app, { persistence: [fb.indexedDBLocalPersistence, fb.browserLocalPersistence] });
+      db = fb.getFirestore(app);
+      fb.onAuthStateChanged(auth, u => { utilisateur = u; for (const f of ecouteurs) f(u); });
+      erreurDemarrage = null;
+    } catch (e) {
+      console.warn('Firebase indisponible :', e);
+      erreurDemarrage = e;
+      fb = auth = db = null;
+      demarrage = null; // on pourra réessayer
+    }
+  })();
+  return demarrage;
+}
+
+// Avant chaque action de compte : on attend que Firebase soit prêt (au besoin on réessaie).
+async function pret() {
+  await initCompte();
+  if (!auth) await initCompte();
+  if (!auth) {
+    const cause = erreurDemarrage ? (erreurDemarrage.message || String(erreurDemarrage)) : 'raison inconnue';
+    throw new Error(`Le module de connexion n'a pas pu se charger (${cause}). Vérifie ta connexion internet, puis réessaie.`);
   }
 }
 
@@ -52,12 +74,15 @@ function traduire(e) {
     'auth/missing-password': 'Entre un mot de passe.',
   })[code] || ('Erreur : ' + (e && e.message ? e.message : code));
 }
-const avecMessage = async f => { try { return await f(); } catch (e) { throw new Error(traduire(e)); } };
+const avecMessage = async f => {
+  await pret(); // (message clair si le module de connexion n'est pas chargé)
+  try { return await f(); } catch (e) { throw new Error(traduire(e)); }
+};
 
 export const creerCompte = (email, mdp) => avecMessage(() => fb.createUserWithEmailAndPassword(auth, email.trim(), mdp));
 export const connecter = (email, mdp) => avecMessage(() => fb.signInWithEmailAndPassword(auth, email.trim(), mdp));
 export const motDePasseOublie = email => avecMessage(() => fb.sendPasswordResetEmail(auth, email.trim()));
-export const deconnecter = () => fb.signOut(auth);
+export const deconnecter = async () => { await pret(); return fb.signOut(auth); };
 
 // ---------- Données ----------
 // Un identifiant de document ne peut pas contenir « / » : on le nettoie.
