@@ -669,6 +669,10 @@ async function finaliserAnalyse(p, res) {
 
 async function sauverAnalyse(p, res) {
   await ecrire('analyse:' + p.id, res);
+  // Les coups brillants sont rangés tout de suite (même si l'analyse n'est pas finie) :
+  // dès qu'un « !! » s'affiche dans la partie, il est aussi dans la rubrique « Brillants ».
+  // L'affinage peut changer d'avis : rangerBrillants() retire alors ceux qui n'en sont plus.
+  await rangerBrillants(p, res);
   resumes[p.id] = { w: res.resume.w.precision, b: res.resume.b.precision };
   await ecrire('resumes', resumes);
 }
@@ -1165,13 +1169,14 @@ async function rangerGaffes(p, res) {
 // Une seule fois (ou quand le réglage change) : extraire les gaffes des analyses déjà faites.
 // (Range aussi les coups brillants et les bilans pour le classement.)
 async function extraireToutesLesGaffes() {
-  const cle = pseudo + reglages.erreursAussi + '-v2';
+  const cle = pseudo + reglages.erreursAussi + '-v3';
   if (!pseudo || localStorage.getItem('gaffes-extraites') === cle) return;
   for (const p of toutesParties) {
     const res = await lire('analyse:' + p.id);
-    if (res && res.profondeur >= Math.min(reglages.profondeur, 22)) {
+    if (!res) continue;
+    await rangerBrillants(p, res); // (même si l'analyse n'est pas finie)
+    if (res.profondeur >= Math.min(reglages.profondeur, 22)) {
       await rangerGaffes(p, res);
-      await rangerBrillants(p, res);
       await rangerBilan(p, res);
     }
   }
